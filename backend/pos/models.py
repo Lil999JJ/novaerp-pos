@@ -168,6 +168,7 @@ class ReturnPayment(models.Model):
     original = models.ForeignKey(Payment, on_delete=models.PROTECT)
     amount = models.DecimalField(max_digits=12, decimal_places=2)
     reference = models.CharField(max_length=80, blank=True)
+    voided = models.BooleanField(default=False)
 
     class Meta:
         constraints = [
@@ -176,6 +177,8 @@ class ReturnPayment(models.Model):
                 fields=["original", "reference"], condition=~Q(reference=""), name="unique_refund_reference",
             ),
             models.CheckConstraint(condition=Q(amount__gt=0), name="positive_return_amount"),
+            models.UniqueConstraint(fields=["original"], condition=Q(voided=True), name="unique_payment_void"),
+            models.CheckConstraint(condition=Q(voided=False) | Q(reference=""), name="void_without_refund_reference"),
         ]
 
 

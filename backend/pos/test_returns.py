@@ -136,3 +136,58 @@ class SaleReturnTests(TestCase):
         self.assertEqual(Decimal(shift["refunded_total"]), Decimal("100"))
         self.assertEqual(Decimal(shift["expected_cash"]), Decimal("10"))
         self.assertEqual(Decimal(shift["payment_totals"][1]["refunded"]), Decimal("60"))
+
+    def test_voiding_pending_transfer_keeps_original_close_and_blocks_reconciliation(self):
+        sale = self.sell(2, [{"method": "transfer", "amount": "200", "reference": "PEND-01"}])
+        payment = sale.payments.get()
+        original_close = self.post("/api/shift/", {
+            "action": "close", "amount": "0", "shift_id": sale.shift_id,
+        }).json()["shift"]
+        self.client.force_login(self.supervisor)
+        self.grant(self.supervisor, "view_paymentreconciliation", "add_paymentreconciliation")
+        self.assertEqual(self.post("/api/shift/", {"action": "open", "amount": "25"}).status_code, 200)
+        path = f"/api/sales/{sale.id}/returns/"
+        partial = self.payload(sale, 1, payment, "100")
+        partial["payments"][0]["voided"] = True
+        self.assertEqual(self.post(path, partial).status_code, 409)
+        payload = self.payload(sale, 2, payment, "200")
+        payload["payments"][0]["voided"] = True
+        response = self.post(path, payload)
+        self.assertEqual(response.status_code, 201, response.json())
+        self.assertEqual(self.post(path, payload).json(), response.json())
+        self.assertEqual(SaleReturn.objects.count(), 1)
+        self.assertEqual(self.client.get("/api/reconciliation/").json()["payments"], [])
+        queue = self.client.get("/api/reconciliation/", {"status": "voided"}).json()["payments"]
+        self.assertEqual(queue[0]["voided_return"], response.json()["id"])
+        confirm = self.post(f"/api/reconciliation/{payment.id}/", {
+            "amount": "200", "bank_account": "Principal", "bank_reference": "BANK-01",
+        })
+        self.assertEqual(confirm.status_code, 409)
+        shift = self.client.get("/api/shift/").json()["shift"]
+        self.assertEqual(Decimal(shift["expected_cash"]), Decimal("25"))
+        self.assertEqual(Decimal(shift["refunded_total"]), Decimal("0"))
+        self.assertEqual(Decimal(shift["voided_total"]), Decimal("200"))
+        report = self.client.get("/api/reports/sales/").json()["totals"]
+        self.assertEqual(Decimal(report["pending"]), Decimal("0"))
+        self.assertEqual(Decimal(report["voided"]), Decimal("200"))
+        self.assertEqual(Decimal(report["net_sales"]), Decimal("0"))
+        self.client.force_login(self.cashier)
+        self.assertEqual(self.client.get("/api/shift/").json()["last_closed"], original_close)
+
+    def test_voiding_mixed_sale_only_records_actual_cash_refund(self):
+        sale = self.sell(1, [
+            {"method": "deposit", "amount": "60", "reference": "PEND-02"},
+            {"method": "cash", "amount": "40"},
+        ])
+        deposit, cash = sale.payments.order_by("id")
+        self.client.force_login(self.supervisor)
+        self.assertEqual(self.post("/api/shift/", {"action": "open", "amount": "90"}).status_code, 200)
+        path = f"/api/sales/{sale.id}/returns/"
+        data = self.payload(sale, 1, cash, "40")
+        data["payments"].append({"payment_id": deposit.id, "amount": "60", "voided": True})
+        result = self.post(path, data)
+        self.assertEqual(result.status_code, 201, result.json())
+        shift = self.client.get("/api/shift/").json()["shift"]
+        self.assertEqual(Decimal(shift["expected_cash"]), Decimal("50"))
+        self.assertEqual(Decimal(shift["refunded_total"]), Decimal("40"))
+        self.assertEqual(Decimal(shift["voided_total"]), Decimal("60"))

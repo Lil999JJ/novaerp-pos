@@ -13,7 +13,7 @@ from django.core.cache import cache
 from django.core.exceptions import RequestDataTooBig, ValidationError
 from django.core.validators import validate_email
 from django.db import IntegrityError, transaction
-from django.db.models import BooleanField, Case, Count, F, Q, Sum, Value, When
+from django.db.models import BooleanField, Case, Count, Exists, F, OuterRef, Q, Sum, Value, When
 from django.http import JsonResponse
 from django.middleware.csrf import get_token
 from django.utils import timezone
@@ -185,6 +185,13 @@ def products(request):
     return JsonResponse({"id": product.id}, status=201)
 
 
+def pending_payment_voids(cutoff=None):
+    voids = ReturnPayment.objects.filter(original_id=OuterRef("pk"), voided=True)
+    if cutoff is not None:
+        return voids.filter(sale_return__created_at__lte=cutoff)
+    return voids
+
+
 def shift_data(current):
     if current is None:
         return None
@@ -193,7 +200,9 @@ def shift_data(current):
         pending |= Q(reconciliation__confirmed_at__gt=current.closed_at)
     payments = {
         (row["method"], row["pending_at_cutoff"]): row["total"]
-        for row in Payment.objects.filter(sale__shift=current).annotate(
+        for row in Payment.objects.filter(
+            sale__shift=current,
+        ).filter(~Exists(pending_payment_voids(current.closed_at))).annotate(
             pending_at_cutoff=Case(
                 When(pending, then=Value(True)), default=Value(False), output_field=BooleanField(),
             ),
@@ -201,7 +210,12 @@ def shift_data(current):
     }
     refunds = {
         row["original__method"]: row["total"]
-        for row in ReturnPayment.objects.filter(sale_return__shift=current)
+        for row in ReturnPayment.objects.filter(sale_return__shift=current, voided=False)
+        .values("original__method").annotate(total=Sum("amount"))
+    }
+    voided = {
+        row["original__method"]: row["total"]
+        for row in ReturnPayment.objects.filter(sale_return__shift=current, voided=True)
         .values("original__method").annotate(total=Sum("amount"))
     }
     payment_totals = [
@@ -210,6 +224,7 @@ def shift_data(current):
             "confirmed": payments.get((method, False), ZERO),
             "pending": payments.get((method, True), ZERO),
             "refunded": refunds.get(method, ZERO),
+            "voided": voided.get(method, ZERO),
         }
         for method in Payment.Method.values
     ]
@@ -226,6 +241,7 @@ def shift_data(current):
         "payment_totals": payment_totals,
         "refunded_total": sum(refunds.values(), ZERO),
         "refunded_cash": cash_refunds,
+        "voided_total": sum(voided.values(), ZERO),
         **sales_totals,
     }
 
@@ -262,8 +278,8 @@ def shift(request):
 
 
 def sale_data(sale):
-    payments = list(sale.payments.order_by("id").values(
-        "method", "amount", "reference", "pending", "cash_received",
+    payments = list(sale.payments.annotate(voided=Exists(pending_payment_voids())).order_by("id").values(
+        "method", "amount", "reference", "pending", "cash_received", "voided",
     ))
     for payment in payments:
         received = payment["cash_received"]

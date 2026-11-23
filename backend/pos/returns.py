@@ -38,10 +38,11 @@ def available_for_return(sale):
             "returned": returned.get(line.id, 0), "unit_price": line.unit_price, "tax": line.tax,
         } for line in sale.lines.order_by("id")],
         "payments": [{
-            "id": payment.id, "method": payment.method, "pending": payment.pending,
-            "original_reference": payment.reference, "remaining": (
-                ZERO if payment.pending else payment.amount - refunded.get(payment.id, ZERO)
-            ),
+            "id": payment.id, "method": payment.method,
+            "pending": payment.pending and payment.amount > refunded.get(payment.id, ZERO),
+            "original_reference": payment.reference,
+            "remaining": ZERO if payment.pending else payment.amount - refunded.get(payment.id, ZERO),
+            "voidable": payment.amount - refunded.get(payment.id, ZERO) if payment.pending else ZERO,
         } for payment in sale.payments.order_by("id")],
         "history": list(history),
     }
@@ -68,9 +69,10 @@ def refund_payments(rows):
         payment_id = object_id(row["payment_id"])
         amount = money(row["amount"])
         reference = string(row.get("reference", ""), 80)
-        if amount <= ZERO or payment_id in result:
+        voided = row.get("voided", False)
+        if amount <= ZERO or payment_id in result or type(voided) is not bool:
             raise ValueError("Importe de reembolso inválido")
-        result[payment_id] = (amount, reference)
+        result[payment_id] = (amount, reference, voided)
     return result
 
 
@@ -100,7 +102,7 @@ def return_detail(request, sale_id, return_id):
             "quantity", "tax", "restock", name=F("original__name"), unit_price=F("original__unit_price"),
         )),
         "payments": list(refund.payments.order_by("id").values(
-            "amount", "reference", method=F("original__method"),
+            "amount", "reference", "voided", method=F("original__method"),
         )),
     })
 
@@ -125,7 +127,10 @@ def sale_returns(request, sale_id):
         return error("Escribe el motivo de la devolución.")
     items = return_items(data["items"])
     payments = refund_payments(data["payments"])
-    signature = json.dumps([sale_id, reason, sorted(items.items()), sorted(payments.items())], default=str)
+    signature = json.dumps([
+        sale_id, reason, sorted(items.items()),
+        [(key, details if details[2] else details[:2]) for key, details in sorted(payments.items())],
+    ], default=str)
     fingerprint = hashlib.sha256(signature.encode()).hexdigest()
 
     with transaction.atomic():
@@ -147,12 +152,21 @@ def sale_returns(request, sale_id):
         originals = {line.id: line for line in sale.lines.filter(pk__in=items)}
         if len(originals) != len(items):
             return error("La devolución incluye productos ajenos a la venta.")
-        original_payments = {payment.id: payment for payment in sale.payments.filter(pk__in=payments)}
+        original_payments = {payment.id: payment for payment in sale.payments.select_for_update().filter(
+            pk__in=payments,
+        ).order_by("id")}
         if len(original_payments) != len(payments):
             return error("El reembolso incluye un pago ajeno a la venta.")
-        for payment_id, (amount, external_ref) in payments.items():
+        for payment_id, (amount, external_ref, voided) in payments.items():
             original = original_payments[payment_id]
-            if original.pending or amount > original.amount - refunded.get(payment_id, ZERO):
+            remaining = original.amount - refunded.get(payment_id, ZERO)
+            if voided:
+                if not original.pending or original.method not in (Payment.Method.DEPOSIT, Payment.Method.TRANSFER):
+                    return error("Solo se pueden anular depósitos o transferencias pendientes.", 409)
+                if remaining != original.amount or amount != remaining or external_ref:
+                    return error("Para anular el pago usa el pendiente completo, sin referencia de reembolso.", 409)
+                continue
+            if original.pending or amount > remaining:
                 return error("El reembolso supera el saldo disponible de un pago confirmado.", 409)
             if original.method != Payment.Method.CASH and not external_ref:
                 return error("Escribe la referencia del reembolso procesado fuera de NovaERP.")
@@ -168,8 +182,12 @@ def sale_returns(request, sale_id):
             tax += line_tax
             lines.append(ReturnLine(original=original, quantity=quantity, tax=line_tax, restock=restock))
         total = money(subtotal + tax)
-        if sum(amount for amount, _ in payments.values()) != total:
-            return error(f"Los reembolsos deben sumar RD$ {total}.")
+        if any(voided for _, _, voided in payments.values()):
+            if any(items.get(line.id, (0, False))[0] + returned.get(line.id, 0) != line.quantity
+                   for line in sale.lines.all()):
+                return error("Para anular un pago pendiente, devuelve todas las unidades que queden en la venta.", 409)
+        if sum(amount for amount, _, _ in payments.values()) != total:
+            return error(f"Los reembolsos y anulaciones deben sumar RD$ {total}.")
 
         restocked = {}
         for line in lines:
@@ -188,7 +206,8 @@ def sale_returns(request, sale_id):
                 ReturnPayment.objects.bulk_create([
                     ReturnPayment(
                         sale_return=refund, original_id=payment_id, amount=amount, reference=external_ref,
-                    ) for payment_id, (amount, external_ref) in payments.items()
+                        voided=voided,
+                    ) for payment_id, (amount, external_ref, voided) in payments.items()
                 ])
         except IntegrityError:
             return error("La referencia de la devolución o del reembolso ya está en uso.", 409)

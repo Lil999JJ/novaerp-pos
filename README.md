@@ -94,10 +94,15 @@ de caja toma únicamente el monto neto del pago.
 Sucursales, MFA, emparejamiento entre celular y PC e IA quedan para entregas
 posteriores.
 
-En **Ventas → Ver ticket → Devoluciones**, Supervisión puede registrar
+En **Ventas → Ver ticket → Devoluciones y anulaciones**, Supervisión puede registrar
 devoluciones con un turno abierto, indicar los productos que regresan a
 existencias y asignar el importe a pagos confirmados de la venta. Para tarjeta,
 depósito y transferencia, se registra la referencia del reembolso efectuado
 fuera de NovaERP. El historial permite consultar e imprimir el comprobante
 interno. El arqueo descuenta el efectivo reembolsado en el turno que
 registra la devolución. El reporte usa la fecha de la devolución.
+
+**Preparar anulación total** revierte lo que quede de una venta con depósitos
+o transferencias pendientes. El saldo pendiente desaparece de la cola por
+conciliar y queda visible en el filtro **Anulados**. Las ventas mixtas
+distinguen ese saldo del reembolso correspondiente a pagos confirmados.

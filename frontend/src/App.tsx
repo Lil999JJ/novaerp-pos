@@ -24,8 +24,8 @@ type Shift = {
   id: number; opened_at: string; closed_at: string | null
   opening_cash: string; expected_cash: string; counted_cash: string | null; difference: string | null
   sale_count: number; sales_total: string
-  refunded_total: string; refunded_cash: string
-  payment_totals: { method: Payment['method']; confirmed: string; pending: string; refunded: string }[]
+  refunded_total: string; refunded_cash: string; voided_total: string
+  payment_totals: { method: Payment['method']; confirmed: string; pending: string; refunded: string; voided: string }[]
 }
 type ShiftStatus = { shift: Shift | null; last_closed: Shift | null }
 type CartLine = { product: Product; quantity: number }
@@ -35,7 +35,7 @@ type Receipt = SaleSummary & {
   subtotal: string; tax: string; customer_name: string; quote_id: number | null
   lines: { name: string; quantity: number; unit_price: string }[]
   payments: (Omit<Payment, 'cash_received'> & {
-    pending: boolean; cash_received: string | null; cash_change: string | null
+    pending: boolean; voided: boolean; cash_received: string | null; cash_change: string | null
   })[]
 }
 type Page = 'Caja' | 'Inventario' | 'Ventas' | 'Clientes' | 'Cotizaciones' | 'Compras' | 'Proveedores' | 'Conciliación' | 'Reportes'
@@ -346,6 +346,7 @@ function App() {
               <div><dt>Ventas registradas</dt><dd>{closing.sale_count} · {formatAmount(closing.sales_total)}</dd></div>
               <div><dt>Reembolsos del turno</dt><dd>{formatAmount(closing.refunded_total)}</dd></div>
               <div><dt>Reembolsos en efectivo</dt><dd>{formatAmount(closing.refunded_cash)}</dd></div>
+              <div><dt>Anulado sin reembolso</dt><dd>{formatAmount(closing.voided_total)}</dd></div>
               <div><dt>Fondo inicial</dt><dd>{formatAmount(closing.opening_cash)}</dd></div>
               <div><dt>Efectivo esperado</dt><dd>{formatAmount(closing.expected_cash)}</dd></div>
               <div><dt>Efectivo contado</dt><dd>{formatAmount(closing.counted_cash ?? '0')}</dd></div>
@@ -354,13 +355,14 @@ function App() {
             <div className="table-wrap">
               <table>
                 <caption>Totales por medio de pago</caption>
-                <thead><tr><th>Método</th><th className="number">Confirmado</th><th className="number">Pendiente</th><th className="number">Reembolsado</th></tr></thead>
+                <thead><tr><th>Método</th><th className="number">Confirmado</th><th className="number">Pendiente</th><th className="number">Reembolsado</th><th className="number">Anulado</th></tr></thead>
                 <tbody>{closing.payment_totals.map((payment) => (
                   <tr key={payment.method}>
                     <td>{methods[payment.method]}</td>
                     <td className="number">{formatAmount(payment.confirmed)}</td>
                     <td className="number">{formatAmount(payment.pending)}</td>
                     <td className="number">{formatAmount(payment.refunded)}</td>
+                    <td className="number">{formatAmount(payment.voided)}</td>
                   </tr>
                 ))}</tbody>
               </table>
@@ -493,7 +495,7 @@ function App() {
           <ul className="ticket-payments">{receipt.payments.map((payment, index) => (
             <li key={index}>
               {methods[payment.method]} · {formatAmount(payment.amount)}
-              {payment.pending && ' · Pendiente de verificación'}
+              {payment.voided ? ' · Anulado sin reembolso' : payment.pending && ' · Pendiente de verificación'}
               {payment.cash_received != null && payment.cash_change != null && (
                 <small>Recibido {formatAmount(payment.cash_received)} · Cambio {formatAmount(payment.cash_change)}</small>
               )}
@@ -502,7 +504,7 @@ function App() {
           <div className="receipt-actions">
             {(!showReturns || page !== 'Ventas') && <button onClick={() => window.print()}>Imprimir ticket</button>}
             {page === 'Ventas' && <button onClick={() => setShowReturns(!showReturns)}>
-              {showReturns ? 'Ocultar devoluciones' : 'Devoluciones'}
+              {showReturns ? 'Ocultar devoluciones' : 'Devoluciones y anulaciones'}
             </button>}
             <button onClick={() => setReceipt(undefined)}>Cerrar ticket</button>
           </div>

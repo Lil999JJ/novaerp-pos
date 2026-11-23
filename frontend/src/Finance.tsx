@@ -11,21 +11,22 @@ const formatAmount = (value: string) => amount.format(Number(value))
 const formatDate = (value: string) => dateTime.format(new Date(value))
 const formatDay = (value: string) => dayFormat.format(new Date(value))
 
-type Status = 'pending' | 'confirmed'
+type Status = 'pending' | 'confirmed' | 'voided'
 type BankPayment = {
   id: number; sale_id: number; method: 'deposit' | 'transfer'; amount: string; reference: string
   sold_at: string; customer_name: string; bank_account: string | null; bank_reference: string | null
   confirmed_at: string | null; confirmed_by: string | null
+  voided_return: number | null
 }
 type Range = { start: string; end: string }
 type Totals = {
   count: number; subtotal: string; tax: string; total: string; confirmed: string; pending: string
-  refunded: string; refunded_tax: string; net_sales: string; return_count: number
+  refunded: string; voided: string; refunded_tax: string; net_sales: string; return_count: number
 }
 type Report = Range & {
   days: (Totals & { date: string })[]
   totals: Totals
-  methods: { method: keyof typeof methods; confirmed: string; pending: string; refunded: string }[]
+  methods: { method: keyof typeof methods; confirmed: string; pending: string; refunded: string; voided: string }[]
 }
 
 export function ReconciliationPage({ csrf, canConfirm }: { csrf?: string; canConfirm: boolean }) {
@@ -105,7 +106,7 @@ export function ReconciliationPage({ csrf, canConfirm }: { csrf?: string; canCon
             setSelected(undefined); setError(''); setNotice('')
             setStatus(event.target.value as Status)
           }}>
-            <option value="pending">Pendientes</option><option value="confirmed">Conciliados</option>
+            <option value="pending">Pendientes</option><option value="confirmed">Conciliados</option><option value="voided">Anulados</option>
           </select></label>
           <label>Buscar pagos<input maxLength={80} value={search}
             onChange={(event) => setSearch(event.target.value)} placeholder="Referencia o número de venta" /></label>
@@ -113,16 +114,20 @@ export function ReconciliationPage({ csrf, canConfirm }: { csrf?: string; canCon
         </form>
         {payments?.length ? <div className="table-wrap"><table>
           <thead><tr><th>Venta</th><th>Método</th><th>Referencia de caja</th><th className="number">Monto</th>
-            {status === 'confirmed' ? <th>Conciliación</th> : canConfirm && <th aria-label="Acciones" />}</tr></thead>
+            {status === 'confirmed' && <th>Conciliación</th>}
+            {status === 'voided' && <th>Anulación</th>}
+            {status === 'pending' && canConfirm && <th aria-label="Acciones" />}</tr></thead>
           <tbody>{payments.map((payment) => (
             <tr key={payment.id}>
               <td>#{payment.sale_id}<small>{formatDate(payment.sold_at)}{payment.customer_name && ' · ' + payment.customer_name}</small></td>
               <td>{methods[payment.method]}</td><td>{payment.reference || '—'}</td>
               <td className="number">{formatAmount(payment.amount)}</td>
-              {status === 'confirmed' ? <td>
+              {status === 'confirmed' && <td>
                 {payment.bank_account} · {payment.bank_reference}
                 {payment.confirmed_at && <small>{formatDate(payment.confirmed_at)} · {payment.confirmed_by}</small>}
-              </td> : canConfirm && <td><button type="button" disabled={busy}
+              </td>}
+              {status === 'voided' && <td>#{payment.voided_return}</td>}
+              {status === 'pending' && canConfirm && <td><button type="button" disabled={busy}
                 aria-label={'Conciliar pago ' + payment.id + ' de venta ' + payment.sale_id}
                 onClick={() => { setSelected(payment); setError(''); setNotice('') }}>Conciliar</button></td>}
             </tr>
@@ -187,10 +192,11 @@ export function SalesReportPage() {
         <dl className="closing-totals">
           <div><dt>Ventas registradas</dt><dd>{report.totals.count}</dd></div>
           <div><dt>Total vendido</dt><dd>{formatAmount(report.totals.total)}</dd></div>
-          <div><dt>Importe devuelto</dt><dd>{formatAmount(report.totals.refunded)}</dd></div>
+          <div><dt>Importe reembolsado</dt><dd>{formatAmount(report.totals.refunded)}</dd></div>
+          <div><dt>Anulado sin reembolso</dt><dd>{formatAmount(report.totals.voided)}</dd></div>
           <div><dt>Ventas netas</dt><dd>{formatAmount(report.totals.net_sales)}</dd></div>
           <div><dt>ITBIS</dt><dd>{formatAmount(report.totals.tax)}</dd></div>
-          <div><dt>ITBIS devuelto</dt><dd>{formatAmount(report.totals.refunded_tax)}</dd></div>
+          <div><dt>ITBIS reversado</dt><dd>{formatAmount(report.totals.refunded_tax)}</dd></div>
           <div><dt>Pagos confirmados</dt><dd>{formatAmount(report.totals.confirmed)}</dd></div>
           <div><dt>Pagos pendientes</dt><dd>{formatAmount(report.totals.pending)}</dd></div>
         </dl>
@@ -198,24 +204,28 @@ export function SalesReportPage() {
           <thead><tr><th>Fecha</th><th className="number">Ventas</th><th className="number">Subtotal</th>
             <th className="number">ITBIS</th><th className="number">Total</th>
             <th className="number">Confirmado</th><th className="number">Pendiente</th>
-            <th className="number">Devuelto</th><th className="number">Ventas netas</th></tr></thead>
+            <th className="number">Reembolsado</th><th className="number">Anulado</th>
+            <th className="number">Ventas netas</th></tr></thead>
           <tbody>{report.days.map((day) => <tr key={day.date}>
             <td>{formatDay(day.date)}</td><td className="number">{day.count}</td>
             <td className="number">{formatAmount(day.subtotal)}</td><td className="number">{formatAmount(day.tax)}</td>
             <td className="number">{formatAmount(day.total)}</td><td className="number">{formatAmount(day.confirmed)}</td>
             <td className="number">{formatAmount(day.pending)}</td>
             <td className="number">{formatAmount(day.refunded)}</td>
+            <td className="number">{formatAmount(day.voided)}</td>
             <td className="number">{formatAmount(day.net_sales)}</td>
           </tr>)}</tbody>
         </table></div> : <p className="empty">No hay ventas ni devoluciones en el período seleccionado.</p>}
         <div className="table-wrap"><table className="payment-breakdown">
           <caption>Totales por medio de pago</caption>
-          <thead><tr><th>Método</th><th className="number">Confirmado</th><th className="number">Pendiente</th><th className="number">Reembolsado</th></tr></thead>
+          <thead><tr><th>Método</th><th className="number">Confirmado</th><th className="number">Pendiente</th>
+            <th className="number">Reembolsado</th><th className="number">Anulado</th></tr></thead>
           <tbody>{report.methods.map((row) => <tr key={row.method}>
             <td>{methods[row.method]}</td>
             <td className="number">{formatAmount(row.confirmed)}</td>
             <td className="number">{formatAmount(row.pending)}</td>
             <td className="number">{formatAmount(row.refunded)}</td>
+            <td className="number">{formatAmount(row.voided)}</td>
           </tr>)}</tbody>
         </table></div>
       </section> : !error && <p className="empty">Cargando reporte…</p>}

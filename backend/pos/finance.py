@@ -3,13 +3,13 @@ import unicodedata
 from datetime import date, datetime, time, timedelta
 
 from django.db import IntegrityError, transaction
-from django.db.models import Count, DecimalField, F, Q, Sum, Value
+from django.db.models import Count, DecimalField, Exists, F, Q, Subquery, Sum, Value
 from django.db.models.functions import TruncDate
 from django.http import HttpResponse, JsonResponse
 from django.utils import timezone
 
 from .models import Payment, PaymentReconciliation, ReturnPayment, Sale, SaleReturn, Shift
-from .views import ZERO, body, endpoint, error, money, string
+from .views import ZERO, body, endpoint, error, money, pending_payment_voids, string
 
 
 BANK_METHODS = (Payment.Method.DEPOSIT, Payment.Method.TRANSFER)
@@ -20,12 +20,14 @@ def reconciliation_queue(request):
     if not request.user.has_perm("pos.view_paymentreconciliation"):
         return error("No tienes permiso para consultar la conciliación.", 403)
     status = request.GET.get("status", "pending")
-    if status not in ("pending", "confirmed"):
+    if status not in ("pending", "confirmed", "voided"):
         return error("Selecciona un estado de conciliación válido.")
     search = string(request.GET.get("q", ""), 80)
     payments = Payment.objects.filter(method__in=BANK_METHODS)
     if status == "pending":
-        payments = payments.filter(pending=True)
+        payments = payments.filter(pending=True).filter(~Exists(pending_payment_voids()))
+    elif status == "voided":
+        payments = payments.filter(Exists(pending_payment_voids()))
     else:
         payments = payments.filter(reconciliation__isnull=False)
     if search:
@@ -40,6 +42,7 @@ def reconciliation_queue(request):
         bank_account=F("reconciliation__bank_account"), bank_reference=F("reconciliation__bank_reference"),
         confirmed_at=F("reconciliation__confirmed_at"),
         confirmed_by=F("reconciliation__confirmed_by__username"),
+        voided_return=Subquery(pending_payment_voids().values("sale_return_id")[:1]),
     )[:100]
     return JsonResponse({"payments": list(rows)})
 
@@ -65,6 +68,8 @@ def confirm_payment(request, payment_id):
         # A shift close uses the same lock, so the report records which operation happened first.
         Shift.objects.select_for_update().get(pk=shift_id)
         payment = Payment.objects.select_for_update().get(pk=payment_id)
+        if ReturnPayment.objects.filter(original=payment, voided=True).exists():
+            return error("El pago fue anulado y ya no se puede conciliar.", 409)
         if payment.amount != verified_amount:
             return error("El monto del banco debe coincidir con el pago registrado.", 409)
         existing = PaymentReconciliation.objects.filter(payment=payment).first()
@@ -109,7 +114,7 @@ def report_rows(start, end):
     zero_money = Value(ZERO, output_field=DecimalField())
     payments = Payment.objects.filter(
         sale__created_at__gte=window[0], sale__created_at__lt=window[1],
-    ).annotate(
+    ).filter(~Exists(pending_payment_voids())).annotate(
         date=TruncDate("sale__created_at", tzinfo=local_zone),
         kind=Value("payment"), pay_method=F("method"), pay_pending=F("pending"),
     ).values("date", "kind", "pay_method", "pay_pending").annotate(
@@ -119,14 +124,14 @@ def report_rows(start, end):
         sale_return__created_at__gte=window[0], sale_return__created_at__lt=window[1],
     ).annotate(
         date=TruncDate("sale_return__created_at", tzinfo=local_zone),
-        kind=Value("refund"), pay_method=F("original__method"), pay_pending=Value(False),
+        kind=Value("refund"), pay_method=F("original__method"), pay_pending=F("voided"),
     ).values("date", "kind", "pay_method", "pay_pending").annotate(
         entries=Value(0), net=zero_money, itbis=zero_money, amount=Sum("amount"),
     ).values_list(*columns)
 
     daily = {}
     methods = {
-        method: {"method": method, "confirmed": ZERO, "pending": ZERO, "refunded": ZERO}
+        method: {"method": method, "confirmed": ZERO, "pending": ZERO, "refunded": ZERO, "voided": ZERO}
         for method in Payment.Method.values
     }
     # Read both sets of totals in one database statement for a shared snapshot.
@@ -135,21 +140,24 @@ def report_rows(start, end):
     ):
         row = daily.setdefault(day, {
             "date": day, "count": 0, "subtotal": ZERO, "tax": ZERO, "total": ZERO,
-            "confirmed": ZERO, "pending": ZERO, "refunded": ZERO, "refunded_tax": ZERO,
+            "confirmed": ZERO, "pending": ZERO, "refunded": ZERO, "voided": ZERO, "refunded_tax": ZERO,
+            "returned_total": ZERO,
             "return_count": 0,
         })
         if kind == "sale":
             row.update(count=count, subtotal=net, tax=tax, total=amount)
         elif kind == "return":
-            row.update(return_count=count, refunded=amount, refunded_tax=tax)
+            row.update(return_count=count, returned_total=amount, refunded_tax=tax)
         elif kind == "refund":
-            methods[method]["refunded"] += amount
+            key = "voided" if pending else "refunded"
+            row[key] += amount
+            methods[method][key] += amount
         else:
             key = "pending" if pending else "confirmed"
             row[key] += amount
             methods[method][key] += amount
     for row in daily.values():
-        row["net_sales"] = row["total"] - row["refunded"]
+        row["net_sales"] = row["total"] - row["returned_total"]
     return [daily[day] for day in sorted(daily)], list(methods.values())
 
 
@@ -173,13 +181,13 @@ def sales_report(request):
         writer = csv.writer(response)
         writer.writerow((
             "Fecha", "Ventas", "Subtotal", "ITBIS", "Total", "Confirmado", "Pendiente",
-            "Devuelto", "ITBIS devuelto", "Ventas netas",
+            "Reembolsado", "ITBIS reversado", "Ventas netas", "Anulado sin reembolso",
         ))
         for day in days:
             writer.writerow([
                 day["date"], day["count"],
                 *(f"{day[key]:.2f}" for key in (
-                    "subtotal", "tax", "total", "confirmed", "pending", "refunded", "refunded_tax", "net_sales",
+                    "subtotal", "tax", "total", "confirmed", "pending", "refunded", "refunded_tax", "net_sales", "voided",
                 )),
             ])
         return response
@@ -189,7 +197,7 @@ def sales_report(request):
             "count": sum(day["count"] for day in days),
             "return_count": sum(day["return_count"] for day in days),
             **{key: sum((day[key] for day in days), ZERO) for key in (
-                "subtotal", "tax", "total", "confirmed", "pending", "refunded", "refunded_tax", "net_sales",
+                "subtotal", "tax", "total", "confirmed", "pending", "refunded", "refunded_tax", "net_sales", "voided",
             )},
         },
     })
