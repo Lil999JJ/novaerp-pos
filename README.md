@@ -65,5 +65,12 @@ impuestos cotizados y verifica que la mercancía esté disponible. Ejecuta
 `setup_roles` después de migrar una base existente para conceder los nuevos
 permisos a los grupos iniciales.
 
-Conciliación, sucursales, MFA, compras, cámara e IA quedan para entregas
-posteriores.
+En **Proveedores** puedes registrar y revisar fichas. En **Compras** puedes
+crear órdenes con costos unitarios y registrar entregas parciales. Compras
+emite órdenes, Inventario recibe mercancía y Supervisión puede hacer ambas
+operaciones. En **Inventario → Movimientos** puedes consultar el saldo inicial,
+las entradas por recepción y las salidas por venta, con su origen y saldo.
+Al migrar una base existente, el historial comienza con el saldo que tenga
+cada producto en ese momento.
+
+Conciliación, sucursales, MFA, cámara e IA quedan para entregas posteriores.

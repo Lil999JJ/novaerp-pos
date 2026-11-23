@@ -1,12 +1,15 @@
 import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from 'react'
 import { api as request, ApiError, message } from './api'
 import { CustomerPicker, CustomersPage, QuotesPage, type Customer, type Quote } from './Commerce'
+import { PurchasesPage, StockMovements } from './Purchases'
 import './App.css'
 
 type User = {
   name: string; manage_inventory: boolean; sell: boolean; view_sales: boolean
   view_customers: boolean; add_customer: boolean; change_customer: boolean
   view_quotes: boolean; add_quote: boolean
+  view_suppliers: boolean; add_supplier: boolean; change_supplier: boolean
+  view_purchases: boolean; add_purchase: boolean; receive_purchase: boolean; view_movements: boolean
 }
 type Session = { user: User | null; csrf: string }
 type Product = { id: number; sku: string; name: string; barcode: string | null; price: string; tax_rate: string; stock: number }
@@ -25,7 +28,7 @@ type Receipt = SaleSummary & {
   lines: { name: string; quantity: number; unit_price: string }[]
   payments: (Payment & { pending: boolean })[]
 }
-type Page = 'Caja' | 'Inventario' | 'Ventas' | 'Clientes' | 'Cotizaciones'
+type Page = 'Caja' | 'Inventario' | 'Ventas' | 'Clientes' | 'Cotizaciones' | 'Compras' | 'Proveedores'
 type Checkout = {
   reference: string; payments: Payment[]; quote_id?: number; customer_id?: number
   items?: { product: number; quantity: number }[]
@@ -57,6 +60,7 @@ function App() {
   const [notice, setNotice] = useState('')
   const [busy, setBusy] = useState(false)
   const [showProductForm, setShowProductForm] = useState(false)
+  const [movementProduct, setMovementProduct] = useState<Product>()
   const receiptHeading = useRef<HTMLHeadingElement>(null)
   const user = session?.user
   const csrf = session?.csrf
@@ -156,8 +160,12 @@ function App() {
       await api('products', csrf, { ...data, stock: Number(data.stock) })
       setShowProductForm(false)
       setNotice('Producto registrado.')
-      setProducts((await api<{ products: Product[] }>('products')).products)
+      await refreshProducts()
     })
+  }
+
+  async function refreshProducts() {
+    setProducts((await api<{ products: Product[] }>('products')).products)
   }
 
   function registerSale() {
@@ -208,6 +216,7 @@ function App() {
     setError('')
     setNotice('')
     setReceipt(undefined)
+    setMovementProduct(undefined)
     setPage(nextPage)
   }
 
@@ -254,6 +263,8 @@ function App() {
           <button aria-current={page === 'Inventario' ? 'page' : undefined} onClick={() => navigate('Inventario')}>Inventario</button>
           {user.view_customers && <button aria-current={page === 'Clientes' ? 'page' : undefined} onClick={() => navigate('Clientes')}>Clientes</button>}
           {user.view_quotes && <button aria-current={page === 'Cotizaciones' ? 'page' : undefined} onClick={() => navigate('Cotizaciones')}>Cotizaciones</button>}
+          {user.view_suppliers && <button aria-current={page === 'Proveedores' ? 'page' : undefined} onClick={() => navigate('Proveedores')}>Proveedores</button>}
+          {user.view_purchases && <button aria-current={page === 'Compras' ? 'page' : undefined} onClick={() => navigate('Compras')}>Compras</button>}
           {(user.sell || user.view_sales) && <button aria-current={page === 'Ventas' ? 'page' : undefined} onClick={() => navigate('Ventas')}>Ventas</button>}
         </nav>
         <div className="account">
@@ -264,6 +275,7 @@ function App() {
             setPayments([{ method: 'cash', amount: '', reference: '' }]); setReceipt(undefined)
             setCheckout(undefined); setQuery(''); setShowProductForm(false)
             setSaleCustomer(null); setCheckoutQuote(null)
+            setMovementProduct(undefined)
           })}>Cerrar sesión</button>
         </div>
       </aside>
@@ -328,6 +340,9 @@ function App() {
           <button className="primary" disabled={busy}>Guardar producto</button>
         </form>}
         {page === 'Clientes' && <CustomersPage csrf={csrf} canAdd={user.add_customer} canEdit={user.change_customer} />}
+        {page === 'Proveedores' && <CustomersPage directory="suppliers" csrf={csrf} canAdd={user.add_supplier} canEdit={user.change_supplier} />}
+        {page === 'Compras' && <PurchasesPage csrf={csrf} products={products}
+          canCreate={user.add_purchase} canReceive={user.receive_purchase} onStockChange={refreshProducts} />}
         {page === 'Cotizaciones' && <QuotesPage csrf={csrf} products={products}
           canAdd={user.add_quote && user.view_customers} canSell={user.sell && !hasItems && !attemptFailed && !busy}
           onConvert={loadQuote} />}
@@ -346,12 +361,15 @@ function App() {
             <h2>{page === 'Caja' ? 'Productos' : 'Inventario disponible'}</h2>
             <input aria-label="Buscar productos" placeholder="Busca por nombre, SKU o código de barras" value={query} onChange={(event) => setQuery(event.target.value)} onKeyDown={scan} />
             {filtered.length ? <div className="table-wrap"><table>
-              <thead><tr><th>Producto</th><th className="number">Stock</th><th className="number">Precio</th>{page === 'Caja' && <th aria-label="Acciones" />}</tr></thead>
+              <thead><tr><th>Producto</th><th className="number">Stock</th><th className="number">Precio</th>
+                {(page === 'Caja' || user.view_movements) && <th aria-label="Acciones" />}</tr></thead>
               <tbody>{filtered.map((product) => <tr key={product.id}>
                 <td><strong>{product.name}</strong><small>{product.sku}</small></td>
                 <td className="number">{product.stock}</td>
                 <td className="number">{currency.format(Number(product.price))}</td>
                 {page === 'Caja' && <td><button aria-label={'Agregar ' + product.name} disabled={!shift || !product.stock || busy || attemptFailed || Boolean(checkoutQuote)} onClick={() => changeQuantity(product, 1)}>Agregar</button></td>}
+                {page === 'Inventario' && user.view_movements && <td><button aria-label={'Ver movimientos de ' + product.name}
+                  onClick={() => setMovementProduct(product)}>Movimientos</button></td>}
               </tr>)}</tbody>
             </table></div> : <p className="empty">{query ? 'No encontramos productos con esa búsqueda.' : 'Todavía no hay productos en el catálogo.'}</p>}
           </section>
@@ -394,6 +412,8 @@ function App() {
             </form>}
           </section>}
         </div>}
+        {page === 'Inventario' && movementProduct && <StockMovements key={movementProduct.id} product={movementProduct}
+          onClose={() => setMovementProduct(undefined)} />}
         {receipt && <section className="panel receipt">
           <h2 ref={receiptHeading} tabIndex={-1}>Ticket interno #{receipt.id}</h2><p>{date.format(new Date(receipt.created_at))}</p>
           {receipt.customer_name && <p>{receipt.customer_name}</p>}

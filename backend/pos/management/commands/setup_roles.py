@@ -8,14 +8,18 @@ class Command(BaseCommand):
 
     @transaction.atomic
     def handle(self, *args, **options):
+        purchasing = ["view_purchaseorder", "view_stockmovement"]
+        purchasing_write = ["view_supplier", "add_purchaseorder", "add_supplier", "change_supplier"]
         roles = {
             "Caja": ["add_sale", "view_customer", "add_customer", "view_quote", "add_quote"],
-            "Inventario": ["add_product"],
+            "Inventario": ["add_product", "add_purchasereceipt", *purchasing],
+            "Compras": [*purchasing, *purchasing_write],
             "Supervisión": [
                 "add_sale", "add_product", "view_sale", "view_customer", "add_customer",
-                "change_customer", "view_quote", "add_quote",
+                "change_customer", "view_quote", "add_quote", "add_purchasereceipt",
+                *purchasing, *purchasing_write,
             ],
-            "Auditoría": ["view_sale", "view_quote"],
+            "Auditoría": ["view_sale", "view_quote", *purchasing],
         }
         for name, permissions in roles.items():
             group, _ = Group.objects.get_or_create(name=name)

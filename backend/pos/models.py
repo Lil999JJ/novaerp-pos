@@ -1,6 +1,6 @@
 from django.conf import settings
 from django.db import models
-from django.db.models import Q
+from django.db.models import F, Q
 
 
 class Product(models.Model):
@@ -107,3 +107,89 @@ class Payment(models.Model):
     amount = models.DecimalField(max_digits=12, decimal_places=2)
     reference = models.CharField(max_length=80, blank=True)
     pending = models.BooleanField(default=False)
+
+
+class Supplier(models.Model):
+    name = models.CharField(max_length=140)
+    document = models.CharField(max_length=11, unique=True, null=True, blank=True)
+    email = models.EmailField(blank=True)
+    phone = models.CharField(max_length=32, blank=True)
+
+    class Meta:
+        ordering = ["name", "id"]
+
+
+class PurchaseOrder(models.Model):
+    class Status(models.TextChoices):
+        OPEN = "open", "Pendiente"
+        PARTIAL = "partial", "Parcial"
+        RECEIVED = "received", "Recibida"
+
+    supplier = models.ForeignKey(Supplier, on_delete=models.PROTECT)
+    supplier_name = models.CharField(max_length=140)
+    created_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT)
+    created_at = models.DateTimeField(auto_now_add=True)
+    status = models.CharField(max_length=12, choices=Status.choices, default=Status.OPEN)
+    total = models.DecimalField(max_digits=12, decimal_places=2)
+
+
+class PurchaseOrderLine(models.Model):
+    order = models.ForeignKey(PurchaseOrder, related_name="lines", on_delete=models.PROTECT)
+    product = models.ForeignKey(Product, on_delete=models.PROTECT)
+    name = models.CharField(max_length=140)
+    quantity = models.PositiveIntegerField()
+    received = models.PositiveIntegerField(default=0)
+    unit_cost = models.DecimalField(max_digits=12, decimal_places=2)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(fields=["order", "product"], name="unique_order_product"),
+            models.CheckConstraint(
+                condition=Q(quantity__gt=0, received__lte=F("quantity"), unit_cost__gt=0),
+                name="valid_purchase_line",
+            ),
+        ]
+
+
+class PurchaseReceipt(models.Model):
+    order = models.ForeignKey(PurchaseOrder, related_name="receipts", on_delete=models.PROTECT)
+    received_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT)
+    created_at = models.DateTimeField(auto_now_add=True)
+    reference = models.UUIDField(unique=True, editable=False)
+    fingerprint = models.CharField(max_length=64, editable=False)
+    delivery_note = models.CharField(max_length=80, blank=True)
+
+
+class StockMovement(models.Model):
+    class Kind(models.TextChoices):
+        OPENING = "opening", "Saldo inicial"
+        SALE = "sale", "Venta"
+        RECEIPT = "receipt", "Recepción de compra"
+
+    product = models.ForeignKey(Product, on_delete=models.PROTECT)
+    actor = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, null=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    kind = models.CharField(max_length=12, choices=Kind.choices)
+    delta = models.IntegerField()
+    balance = models.PositiveIntegerField()
+    sale = models.ForeignKey(Sale, on_delete=models.PROTECT, null=True)
+    receipt = models.ForeignKey(PurchaseReceipt, on_delete=models.PROTECT, null=True)
+
+    class Meta:
+        indexes = [models.Index(fields=["product", "-id"], name="stock_product_recent")]
+        constraints = [
+            models.CheckConstraint(
+                condition=(
+                    Q(kind="opening", delta__gt=0, sale__isnull=True, receipt__isnull=True)
+                    | Q(kind="sale", delta__lt=0, sale__isnull=False, receipt__isnull=True)
+                    | Q(kind="receipt", delta__gt=0, sale__isnull=True, receipt__isnull=False)
+                ),
+                name="valid_stock_movement",
+            ),
+            models.UniqueConstraint(
+                fields=["sale", "product"], condition=Q(sale__isnull=False), name="unique_sale_stock",
+            ),
+            models.UniqueConstraint(
+                fields=["receipt", "product"], condition=Q(receipt__isnull=False), name="unique_receipt_stock",
+            ),
+        ]

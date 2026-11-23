@@ -72,6 +72,14 @@ legend { padding: 0; margin-bottom: 6px; font-weight: 700; }
 .quote-in-cart p { margin-top: 6px; }
 .quote-in-cart button { margin-top: 8px; }
 .quote-document table { margin-top: 10px; }
+.purchase-supplier { max-width: 360px; margin: 14px 0; }
+.purchase-line-form { display: grid; grid-template-columns: minmax(0, 360px) 100px 130px auto; gap: 10px; align-items: end; margin-bottom: 12px; }
+.receive-actions { display: flex; flex-wrap: wrap; align-items: end; gap: 12px; margin-top: 16px; }
+.receive-quantity { min-width: 85px; max-width: 108px; }
+.receipt-history h3 { margin: 20px 0 8px; font-size: 16px; }
+.receipt-history ul { margin: 0; padding-left: 20px; }
+.receipt-history li { margin-bottom: 6px; }
+.receipt-history small { display: block; margin-top: 2px; }
 .login { min-height: 100vh; display: grid; grid-template-columns: minmax(200px, 34vw) minmax(0, 1fr); }
 .login-brand { color: #eef7f3; background: #113431; align-items: flex-start; padding: 40px; }
 .login-form { align-self: center; justify-self: center; width: min(calc(100% - 32px), 360px); display: grid; gap: 16px; padding: 28px 0; }
@@ -92,6 +100,8 @@ legend { padding: 0; margin-bottom: 6px; font-weight: 700; }
   .login-form { margin-inline: auto; }
   .quote-line-form { grid-template-columns: minmax(0, 1fr) 86px; }
   .quote-line-form button { justify-self: start; }
+  .purchase-line-form { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .purchase-line-form label:first-child { grid-column: 1 / -1; }
 }
 @media print {
   .shell { display: block; }

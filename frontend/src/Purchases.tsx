@@ -1,0 +1,248 @@
+import { useEffect, useRef, useState, type FormEvent } from 'react'
+import { api, ApiError, message } from './api'
+import { CustomerPicker, type Customer } from './Commerce'
+
+const money = new Intl.NumberFormat('es-DO', { style: 'currency', currency: 'DOP' })
+const dateTime = new Intl.DateTimeFormat('es-DO', {
+  dateStyle: 'medium', timeStyle: 'short', timeZone: 'America/Santo_Domingo',
+})
+const states = { open: 'Pendiente', partial: 'Parcial', received: 'Recibida' }
+const kinds = { opening: 'Saldo inicial', sale: 'Venta', receipt: 'Recepción de compra' }
+
+type ProductOption = { id: number; name: string; sku: string }
+type OrderSummary = {
+  id: number; supplier_name: string; created_at: string; status: keyof typeof states; total: string
+}
+type OrderLine = { product_id: number; name: string; quantity: number; received: number; unit_cost: string }
+type PurchaseOrder = OrderSummary & {
+  lines: OrderLine[]
+  receipts: {
+    id: number; created_at: string; received_by: string; delivery_note: string
+    items: { product_id: number; quantity: number }[]
+  }[]
+}
+type ReceiptPayload = {
+  reference: string; delivery_note: string; items: { product: number; quantity: number }[]
+}
+type Movement = {
+  id: number; created_at: string; kind: keyof typeof kinds; delta: number; balance: number
+  sale_id: number | null; receipt_id: number | null; order_id: number | null; actor__username: string | null
+}
+
+const orderDetails = (id: number) => api<{ order: PurchaseOrder }>('purchases/' + id + '/')
+const orderList = () => api<{ orders: OrderSummary[] }>('purchases/')
+const formatDate = (value: string) => dateTime.format(new Date(value))
+const formatMoney = (value: string) => money.format(Number(value))
+
+export function PurchasesPage({ csrf, products, canCreate, canReceive, onStockChange }: {
+  csrf?: string; products: ProductOption[]; canCreate: boolean; canReceive: boolean
+  onStockChange: () => Promise<void>
+}) {
+  const [orders, setOrders] = useState<OrderSummary[]>()
+  const [order, setOrder] = useState<PurchaseOrder>()
+  const [form, setForm] = useState(false)
+  const [supplier, setSupplier] = useState<Customer | null>(null)
+  const [rows, setRows] = useState([0])
+  const [busy, setBusy] = useState(false)
+  const [receiving, setReceiving] = useState(false)
+  const [uncertainReceipt, setUncertainReceipt] = useState<ReceiptPayload>()
+  const [error, setError] = useState('')
+  const [notice, setNotice] = useState('')
+  const nextRow = useRef(1)
+  const orderHeading = useRef<HTMLHeadingElement>(null)
+
+  useEffect(() => {
+    let current = true
+    void orderList().then((data) => { if (current) setOrders(data.orders) })
+      .catch((failure) => { if (current) setError(message(failure)) })
+    return () => { current = false }
+  }, [])
+  useEffect(() => { if (order) orderHeading.current?.focus() }, [order])
+
+  async function act(operation: () => Promise<void>) {
+    setBusy(true)
+    setError('')
+    setNotice('')
+    try { await operation() } catch (failure) { setError(message(failure)) } finally { setBusy(false) }
+  }
+
+  function showOrder(id: number) {
+    void act(async () => {
+      setOrder((await orderDetails(id)).order)
+      setReceiving(false)
+      setUncertainReceipt(undefined)
+    })
+  }
+
+  function createOrder(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    if (!supplier) return
+    const data = new FormData(event.currentTarget)
+    const items = rows.map((row) => ({
+      product: Number(data.get('product-' + row)), quantity: Number(data.get('quantity-' + row)),
+      unit_cost: data.get('cost-' + row),
+    }))
+    if (new Set(items.map((item) => item.product)).size !== items.length) {
+      setError('Incluye cada producto en una sola línea.')
+      return
+    }
+    void act(async () => {
+      const { id } = await api<{ id: number }>('purchases/', csrf, { supplier_id: supplier.id, items })
+      setForm(false)
+      setNotice('Orden de compra registrada.')
+      const [detail, list] = await Promise.all([orderDetails(id), orderList()])
+      setOrder(detail.order)
+      setOrders(list.orders)
+    })
+  }
+
+  function receive(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    if (!order) return
+    const data = new FormData(event.currentTarget)
+    const items = order.lines.map((line) => ({
+      product: line.product_id, quantity: Number(data.get('receive-' + line.product_id)),
+    })).filter((line) => line.quantity > 0)
+    const payload = uncertainReceipt ?? {
+      reference: crypto.randomUUID(), delivery_note: String(data.get('delivery_note') ?? ''), items,
+    }
+    if (!payload.items.length) { setError('Indica cuántas unidades recibiste.'); return }
+    void act(async () => {
+      try {
+        await api('purchases/' + order.id + '/receive/', csrf, payload)
+      } catch (failure) {
+        if (!(failure instanceof ApiError) || failure.status >= 500 || uncertainReceipt) {
+          setUncertainReceipt(payload)
+        }
+        throw failure
+      }
+      setUncertainReceipt(undefined)
+      setReceiving(false)
+      setOrder(undefined)
+      setNotice('Recepción registrada e inventario actualizado.')
+      const [detail, list] = await Promise.all([orderDetails(order.id), orderList(), onStockChange()])
+      setOrder(detail.order)
+      setOrders(list.orders)
+    })
+  }
+
+  return (
+    <>
+      {error && <p className="alert" role="alert">{error}</p>}
+      {notice && <p className="notice" role="status">{notice}</p>}
+      {form && <form className="panel" onSubmit={createOrder}>
+        <h2>Nueva orden de compra</h2>
+        <div className="purchase-supplier"><CustomerPicker directory="suppliers" customer={supplier} onSelect={setSupplier} /></div>
+        {rows.map((row) => <div className="purchase-line-form" key={row}>
+          <label>Producto<select name={'product-' + row} defaultValue="" required>
+            <option value="" disabled>Selecciona un producto</option>
+            {products.map((value) => <option key={value.id} value={value.id}>{value.name} · {value.sku}</option>)}
+          </select></label>
+          <label>Cantidad<input type="number" name={'quantity-' + row} min="1" max="10000" defaultValue="1" required /></label>
+          <label>Costo unitario<input type="number" name={'cost-' + row} min="0.01" step="0.01" required /></label>
+          {rows.length > 1 && <button type="button" disabled={busy} onClick={() => setRows((old) => old.filter((id) => id !== row))}>Quitar línea</button>}
+        </div>)}
+        <div className="document-actions">
+          <button type="button" disabled={busy || rows.length >= 100} onClick={() => {
+            const row = nextRow.current++
+            setRows((previous) => [...previous, row])
+          }}>Agregar producto</button>
+          <button className="primary" disabled={busy || !supplier || !products.length}>Guardar orden</button>
+          <button type="button" disabled={busy} onClick={() => setForm(false)}>Cancelar</button>
+        </div>
+      </form>}
+      <section className="panel">
+        <div className="section-actions">
+          <h2>Órdenes recientes</h2>
+          {canCreate && !form && <button className="primary" disabled={busy || receiving} onClick={() => {
+            setOrder(undefined); setSupplier(null); setRows([0]); setForm(true); setError(''); setNotice('')
+          }}>Nueva orden</button>}
+        </div>
+        {orders?.length ? <div className="table-wrap"><table>
+          <thead><tr><th>Orden</th><th>Proveedor</th><th>Fecha</th><th>Estado</th><th className="number">Costo</th><th aria-label="Acciones" /></tr></thead>
+          <tbody>{orders.map((item) => <tr key={item.id}>
+            <td>#{item.id}</td><td>{item.supplier_name}</td><td>{formatDate(item.created_at)}</td>
+            <td>{states[item.status]}</td><td className="number">{formatMoney(item.total)}</td>
+            <td><button disabled={busy || receiving || form} aria-label={'Ver orden ' + item.id} onClick={() => showOrder(item.id)}>Ver</button></td>
+          </tr>)}</tbody>
+        </table></div> : !error && <p className="empty">{orders ? 'Todavía no hay órdenes.' : 'Cargando órdenes…'}</p>}
+      </section>
+      {order && <section className="panel">
+        <div className="section-actions">
+          <div><h2 ref={orderHeading} tabIndex={-1}>Orden #{order.id}</h2><p>{order.supplier_name} · {states[order.status]}</p></div>
+          {canReceive && !receiving && order.status !== 'received' && (
+            <button className="primary" disabled={busy} onClick={() => setReceiving(true)}>Recibir mercancía</button>
+          )}
+        </div>
+        <form onSubmit={receive} key={order.id + ':' + order.lines.map((line) => line.received).join(':')}>
+          <div className="table-wrap"><table>
+            <thead><tr><th>Producto</th><th className="number">Pedido</th><th className="number">Recibido</th>
+              <th className="number">Pendiente</th><th className="number">Costo unitario</th>{receiving && <th>Recibir ahora</th>}</tr></thead>
+            <tbody>{order.lines.map((line) => {
+              const pending = line.quantity - line.received
+              return <tr key={line.product_id}>
+                <td>{line.name}</td><td className="number">{line.quantity}</td><td className="number">{line.received}</td>
+                <td className="number">{pending}</td><td className="number">{formatMoney(line.unit_cost)}</td>
+                {receiving && <td>{pending > 0 && <input className="receive-quantity" name={'receive-' + line.product_id}
+                  aria-label={'Unidades recibidas de ' + line.name} type="number" min="0" max={pending} defaultValue="0" disabled={busy || Boolean(uncertainReceipt)} />}</td>}
+              </tr>
+            })}</tbody>
+          </table></div>
+          {receiving && <div className="receive-actions">
+            <label>Referencia de entrega (opcional)<input name="delivery_note" maxLength={80} disabled={busy || Boolean(uncertainReceipt)} /></label>
+            <div className="document-actions">
+              <button className="primary" disabled={busy}>{uncertainReceipt ? 'Reintentar la misma recepción' : 'Registrar recepción'}</button>
+              <button type="button" disabled={busy} onClick={() => {
+                if (uncertainReceipt) showOrder(order.id)
+                else setReceiving(false)
+              }}>{uncertainReceipt ? 'Consultar estado de la orden' : 'Cancelar'}</button>
+            </div>
+          </div>}
+        </form>
+        {order.receipts.length > 0 && <div className="receipt-history">
+          <h3>Recepciones recientes</h3>
+          <ul>{order.receipts.map((receipt) => (
+            <li key={receipt.id}>
+              <strong>#{receipt.id}</strong> · {formatDate(receipt.created_at)} · {receipt.received_by}
+              {receipt.delivery_note && <span> · {receipt.delivery_note}</span>}
+              <small>{receipt.items.map((item) => {
+                const line = order.lines.find((entry) => entry.product_id === item.product_id)
+                return item.quantity + ' × ' + (line?.name ?? '')
+              }).join(' · ')}</small>
+            </li>
+          ))}</ul>
+        </div>}
+      </section>}
+    </>
+  )
+}
+
+export function StockMovements({ product, onClose }: { product: ProductOption; onClose: () => void }) {
+  const [data, setData] = useState<Movement[]>()
+  const [error, setError] = useState('')
+  const heading = useRef<HTMLHeadingElement>(null)
+  useEffect(() => {
+    let current = true
+    heading.current?.focus()
+    void api<{ movements: Movement[] }>('products/' + product.id + '/movements/')
+      .then((result) => { if (current) setData(result.movements) })
+      .catch((failure) => { if (current) setError(message(failure)) })
+    return () => { current = false }
+  }, [product.id])
+  return (
+    <section className="panel">
+      <div className="section-actions"><h2 tabIndex={-1} ref={heading}>Movimientos · {product.name}</h2>
+        <button onClick={onClose}>Cerrar movimientos</button></div>
+      {error && <p className="alert" role="alert">{error}</p>}
+      {data?.length ? <div className="table-wrap"><table>
+        <thead><tr><th>Fecha</th><th>Tipo</th><th>Origen</th><th>Registrado por</th><th className="number">Unidades</th><th className="number">Saldo</th></tr></thead>
+        <tbody>{data.map((row) => <tr key={row.id}>
+          <td>{formatDate(row.created_at)}</td><td>{kinds[row.kind]}</td>
+          <td>{row.sale_id ? 'Venta #' + row.sale_id : row.order_id ? 'Orden #' + row.order_id + ' · Recepción #' + row.receipt_id : '—'}</td>
+          <td>{row.actor__username ?? '—'}</td><td className="number">{row.delta > 0 ? '+' : ''}{row.delta}</td>
+          <td className="number">{row.balance}</td>
+        </tr>)}</tbody>
+      </table></div> : !error && <p className="empty">{data ? 'Todavía no hay movimientos.' : 'Cargando movimientos…'}</p>}
+    </section>
+  )
+}

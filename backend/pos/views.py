@@ -17,7 +17,7 @@ from django.http import JsonResponse
 from django.middleware.csrf import get_token
 from django.utils import timezone
 
-from .models import Customer, Payment, Product, Quote, QuoteLine, Sale, SaleLine, Shift
+from .models import Customer, Payment, Product, Quote, QuoteLine, Sale, SaleLine, Shift, StockMovement
 
 CENT = Decimal("0.01")
 ZERO = Decimal("0.00")
@@ -88,6 +88,13 @@ def user_data(user):
         "change_customer": user.has_perm("pos.change_customer"),
         "view_quotes": user.has_perm("pos.view_quote"),
         "add_quote": user.has_perm("pos.add_quote"),
+        "view_suppliers": user.has_perm("pos.view_supplier"),
+        "add_supplier": user.has_perm("pos.add_supplier"),
+        "change_supplier": user.has_perm("pos.change_supplier"),
+        "view_purchases": user.has_perm("pos.view_purchaseorder"),
+        "add_purchase": user.has_perms(("pos.add_purchaseorder", "pos.view_supplier")),
+        "receive_purchase": user.has_perm("pos.add_purchasereceipt"),
+        "view_movements": user.has_perm("pos.view_stockmovement"),
     }
 
 
@@ -150,9 +157,15 @@ def products(request):
     if price <= ZERO or tax_rate > 100:
         return error("Revisa el precio y el porcentaje de ITBIS.")
     try:
-        product = Product.objects.create(
-            sku=sku, name=name, barcode=barcode, stock=stock, price=price, tax_rate=tax_rate,
-        )
+        with transaction.atomic():
+            product = Product.objects.create(
+                sku=sku, name=name, barcode=barcode, stock=stock, price=price, tax_rate=tax_rate,
+            )
+            if stock:
+                StockMovement.objects.create(
+                    product=product, actor=request.user, kind=StockMovement.Kind.OPENING,
+                    delta=stock, balance=stock,
+                )
     except IntegrityError:
         return error("El SKU o código de barras ya existe.", 409)
     return JsonResponse({"id": product.id}, status=201)
@@ -293,10 +306,10 @@ def product_amount(price, tax_rate, quantity):
     return net, (net * tax_rate / 100).quantize(CENT, rounding=ROUND_HALF_UP)
 
 
-CUSTOMER_FIELDS = ("id", "name", "document", "email", "phone")
+CONTACT_FIELDS = ("id", "name", "document", "email", "phone")
 
 
-def save_customer(request, customer):
+def save_contact(request, contact, response_key, conflict_message):
     data = body(request)
     name = string(data["name"], 140)
     document = re.sub(r"[-\s]", "", string(data.get("document", ""), 24))
@@ -309,16 +322,16 @@ def save_customer(request, customer):
             validate_email(email)
         except ValidationError:
             return error("Revisa el correo electrónico.")
-    created = customer.pk is None
-    customer.name, customer.document = name, document or None
-    customer.email, customer.phone = email, phone
+    created = contact.pk is None
+    contact.name, contact.document = name, document or None
+    contact.email, contact.phone = email, phone
     try:
         with transaction.atomic():
-            customer.save()
+            contact.save()
     except IntegrityError:
-        return error("Ya existe un cliente con ese documento.", 409)
+        return error(conflict_message, 409)
     return JsonResponse(
-        {"customer": {field: getattr(customer, field) for field in CUSTOMER_FIELDS}},
+        {response_key: {field: getattr(contact, field) for field in CONTACT_FIELDS}},
         status=201 if created else 200,
     )
 
@@ -328,7 +341,7 @@ def customers(request):
     if request.method == "POST":
         if not request.user.has_perm("pos.add_customer"):
             return error("No tienes permiso para registrar clientes.", 403)
-        return save_customer(request, Customer())
+        return save_contact(request, Customer(), "customer", "Ya existe un cliente con ese documento.")
     if not request.user.has_perm("pos.view_customer"):
         return error("No tienes permiso para consultar clientes.", 403)
     search = string(request.GET.get("q", ""), 140)
@@ -339,7 +352,7 @@ def customers(request):
         if document and document.isascii() and document.isdigit():
             matches |= Q(document__startswith=document)
         rows = rows.filter(matches)
-    return JsonResponse({"customers": list(rows.values(*CUSTOMER_FIELDS)[:100])})
+    return JsonResponse({"customers": list(rows.values(*CONTACT_FIELDS)[:100])})
 
 
 @endpoint("POST")
@@ -349,7 +362,7 @@ def customer_detail(request, customer_id):
     customer = Customer.objects.filter(pk=customer_id).first()
     if customer is None:
         return error("No encontramos el cliente.", 404)
-    return save_customer(request, customer)
+    return save_contact(request, customer, "customer", "Ya existe un cliente con ese documento.")
 
 
 def quote_rows():
@@ -518,6 +531,13 @@ def sales(request):
             line.sale = sale
         SaleLine.objects.bulk_create(lines)
         Product.objects.bulk_update(available, ["stock"])
+        StockMovement.objects.bulk_create([
+            StockMovement(
+                product=product, actor=request.user, kind=StockMovement.Kind.SALE,
+                delta=-quantities[product.id], balance=product.stock, sale=sale,
+            )
+            for product in available
+        ])
         Payment.objects.bulk_create([
             Payment(sale=sale, method=method, amount=amount, reference=payment_reference,
                     pending=method in {Payment.Method.DEPOSIT, Payment.Method.TRANSFER})

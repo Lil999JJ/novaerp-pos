@@ -13,50 +13,48 @@ export type Quote = QuoteSummary & {
   lines: { name: string; unit_price: string; quantity: number; tax: string }[]
 }
 type CatalogProduct = { id: number; name: string; sku: string; price: string }
+type Directory = 'customers' | 'suppliers'
 
 const currency = new Intl.NumberFormat('es-DO', { style: 'currency', currency: 'DOP' })
 const dateOnly = new Intl.DateTimeFormat('es-DO', { dateStyle: 'medium', timeZone: 'UTC' })
 const amount = (value: string) => currency.format(Number(value))
 const expiry = (value: string) => dateOnly.format(new Date(value))
-const customerSearch = (search: string) => api<{ customers: Customer[] }>(
-  'customers/?q=' + encodeURIComponent(search),
-)
-
-function useCustomerSearch(search: string, enabled = true, revision = 0) {
+function useDirectorySearch(directory: Directory, search: string, enabled = true, revision = 0) {
   const [result, setResult] = useState<{ search: string; customers: Customer[]; error: string }>()
   useEffect(() => {
     if (!enabled) return
     let current = true
     const timer = window.setTimeout(() => {
-      void customerSearch(search)
-        .then(({ customers }) => {
-          if (current) setResult({ search, customers, error: '' })
+      void api<Partial<Record<Directory, Customer[]>>>(directory + '/?q=' + encodeURIComponent(search))
+        .then((data) => {
+          if (current) setResult({ search, customers: data[directory] ?? [], error: '' })
         })
         .catch((error) => {
           if (current) setResult({ search, customers: [], error: message(error) })
         })
     }, 200)
     return () => { current = false; window.clearTimeout(timer) }
-  }, [search, enabled, revision])
+  }, [directory, search, enabled, revision])
   return result?.search === search
     ? { customers: result.customers, error: result.error, ready: true }
     : { customers: [], error: '', ready: false }
 }
 
-export function CustomerPicker({ customer, onSelect, optional }: {
-  customer: Customer | null; onSelect: (customer: Customer | null) => void; optional?: boolean
+export function CustomerPicker({ customer, onSelect, optional, directory = 'customers' }: {
+  customer: Customer | null; onSelect: (customer: Customer | null) => void; optional?: boolean; directory?: Directory
 }) {
   const [search, setSearch] = useState('')
-  const { customers, error, ready } = useCustomerSearch(search, !customer)
+  const { customers, error, ready } = useDirectorySearch(directory, search, !customer)
+  const label = directory === 'suppliers' ? 'Proveedor' : 'Cliente'
   if (customer) return (
     <div className="customer-picker">
-      <span>Cliente <strong>{customer.name}</strong></span>
-      <button type="button" onClick={() => { setSearch(''); onSelect(null) }}>Cambiar cliente</button>
+      <span>{label} <strong>{customer.name}</strong></span>
+      <button type="button" onClick={() => { setSearch(''); onSelect(null) }}>Cambiar {label.toLowerCase()}</button>
     </div>
   )
   return (
     <div className="customer-picker">
-      <label>{optional ? 'Cliente (opcional)' : 'Cliente'}
+      <label>{optional ? label + ' (opcional)' : label}
         <input placeholder="Nombre o documento" value={search} maxLength={140}
           onChange={(event) => setSearch(event.target.value)}
           onKeyDown={(event) => { if (event.key === 'Enter') event.preventDefault() }} />
@@ -68,22 +66,25 @@ export function CustomerPicker({ customer, onSelect, optional }: {
             {entry.name}{entry.document && <small>{entry.document}</small>}
           </button></li>
         ))}</ul>
-      ) : !error && <p>No encontramos clientes.</p>)}
+      ) : !error && <p>No encontramos coincidencias.</p>)}
     </div>
   )
 }
 
-export function CustomersPage({ csrf, canAdd, canEdit }: {
-  csrf?: string; canAdd: boolean; canEdit: boolean
+export function CustomersPage({ csrf, canAdd, canEdit, directory = 'customers' }: {
+  csrf?: string; canAdd: boolean; canEdit: boolean; directory?: Directory
 }) {
   const [search, setSearch] = useState('')
   const [revision, setRevision] = useState(0)
-  const { customers, error, ready } = useCustomerSearch(search, true, revision)
+  const { customers, error, ready } = useDirectorySearch(directory, search, true, revision)
   const [editor, setEditor] = useState<Customer | 'new' | null>(null)
   const [busy, setBusy] = useState(false)
   const [formError, setFormError] = useState('')
   const [notice, setNotice] = useState('')
   const editing = typeof editor === 'object' ? editor : null
+  const label = directory === 'suppliers' ? 'Proveedor' : 'Cliente'
+  const singular = label.toLowerCase()
+  const plural = directory === 'suppliers' ? 'proveedores' : 'clientes'
 
   function selectEditor(customer: Customer | 'new' | null) {
     setEditor(customer)
@@ -96,10 +97,10 @@ export function CustomersPage({ csrf, canAdd, canEdit }: {
     const data = Object.fromEntries(new FormData(event.currentTarget))
     setBusy(true)
     setFormError('')
-    void api(editing ? 'customers/' + editing.id + '/' : 'customers/', csrf, data)
+    void api(editing ? directory + '/' + editing.id + '/' : directory + '/', csrf, data)
       .then(() => {
         setEditor(null)
-        setNotice(editing ? 'Cliente actualizado.' : 'Cliente registrado.')
+        setNotice(label + (editing ? ' actualizado.' : ' registrado.'))
         setRevision((version) => version + 1)
       })
       .catch((failure) => setFormError(message(failure)))
@@ -110,7 +111,7 @@ export function CustomersPage({ csrf, canAdd, canEdit }: {
     <>
       {notice && <p className="notice" role="status">{notice}</p>}
       {editor && <form className="panel" onSubmit={save} key={editing?.id ?? 'new'}>
-        <h2>{editing ? 'Editar cliente' : 'Nuevo cliente'}</h2>
+        <h2>{editing ? 'Editar ' + singular : 'Nuevo ' + singular}</h2>
         <div className="form-grid">
           <label>Nombre o razón social<input name="name" defaultValue={editing?.name} maxLength={140} required /></label>
           <label>RNC o cédula<input name="document" defaultValue={editing?.document ?? ''} maxLength={24} inputMode="numeric" /></label>
@@ -119,20 +120,20 @@ export function CustomersPage({ csrf, canAdd, canEdit }: {
         </div>
         {formError && <p className="alert" role="alert">{formError}</p>}
         <div className="document-actions">
-          <button className="primary" disabled={busy}>Guardar cliente</button>
+          <button className="primary" disabled={busy}>Guardar {singular}</button>
           <button type="button" disabled={busy} onClick={() => selectEditor(null)}>Cancelar</button>
         </div>
       </form>}
       <section className="panel">
         <div className="section-actions">
-          <label>Buscar clientes<input value={search} maxLength={140}
-            placeholder="Nombre, documento o correo"
+          <label>Buscar {plural}<input value={search} maxLength={140}
+            placeholder={directory === 'suppliers' ? 'Nombre o documento' : 'Nombre, documento o correo'}
             onChange={(event) => setSearch(event.target.value)} /></label>
-          {canAdd && <button className="primary" disabled={busy} onClick={() => selectEditor('new')}>Nuevo cliente</button>}
+          {canAdd && <button className="primary" disabled={busy} onClick={() => selectEditor('new')}>Nuevo {singular}</button>}
         </div>
         {error && <p className="alert" role="alert">{error}</p>}
         {customers.length > 0 ? <div className="table-wrap"><table>
-          <thead><tr><th>Cliente</th><th>Documento</th><th>Contacto</th>{canEdit && <th aria-label="Acciones" />}</tr></thead>
+          <thead><tr><th>{label}</th><th>Documento</th><th>Contacto</th>{canEdit && <th aria-label="Acciones" />}</tr></thead>
           <tbody>{customers.map((entry) => (
             <tr key={entry.id}>
               <td><strong>{entry.name}</strong></td><td>{entry.document ?? '—'}</td>
@@ -140,7 +141,7 @@ export function CustomersPage({ csrf, canAdd, canEdit }: {
               {canEdit && <td><button disabled={busy} aria-label={'Editar ' + entry.name} onClick={() => selectEditor(entry)}>Editar</button></td>}
             </tr>
           ))}</tbody>
-        </table></div> : !error && <p className="empty">{ready ? 'No encontramos clientes.' : 'Cargando clientes…'}</p>}
+        </table></div> : !error && <p className="empty">{ready ? 'No encontramos ' + plural + '.' : 'Cargando…'}</p>}
       </section>
     </>
   )
