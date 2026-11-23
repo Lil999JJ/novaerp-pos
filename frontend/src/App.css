@@ -20,7 +20,6 @@ p, small { color: #516764; }
 .shift form { display: flex; align-items: end; gap: 8px; }
 .shift input { max-width: 150px; }
 .register { display: grid; grid-template-columns: minmax(0, 1fr) minmax(280px, 340px); gap: 16px; align-items: start; }
-.catalog > input { margin: 14px 0 8px; }
 .barcode-scanner { margin-bottom: 10px; }
 .barcode-scanner p { margin-top: 8px; }
 .barcode-scanner video:not([hidden]) { display: block; width: 100%; max-width: 420px; max-height: 245px; margin-top: 8px; border-radius: 8px; background: #142a2b; }

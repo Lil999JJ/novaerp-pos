@@ -1,4 +1,9 @@
 import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from 'react'
+import {
+  ArrowDown, Banknote, Barcode, Boxes, ChartNoAxesCombined, CreditCard, FileText, Landmark,
+  LogOut, Menu, Minus, PackageOpen, Plus, ReceiptText, Search, ShoppingBag, ShoppingBasket,
+  Store, Truck, UsersRound, Wallet,
+} from 'lucide-react'
 import { api as request, ApiError, message } from './api'
 import { CustomerPicker, CustomersPage, QuotesPage, type Customer, type Quote } from './Commerce'
 import { PurchasesPage, StockMovements } from './Purchases'
@@ -7,6 +12,7 @@ import { BarcodeScanner } from './BarcodeScanner'
 import { findScannedProduct } from './barcode'
 import { SaleReturns } from './SaleReturns'
 import './App.css'
+import './Register.css'
 
 type User = {
   name: string; manage_inventory: boolean; sell: boolean; view_sales: boolean
@@ -45,6 +51,7 @@ type Checkout = {
 }
 
 const methods = { cash: 'Efectivo', card: 'Tarjeta', deposit: 'Depósito', transfer: 'Transferencia' }
+const paymentIcons = { cash: Banknote, card: CreditCard, deposit: Landmark, transfer: Wallet }
 const currency = new Intl.NumberFormat('es-DO', { style: 'currency', currency: 'DOP' })
 const date = new Intl.DateTimeFormat('es-DO', { dateStyle: 'medium', timeStyle: 'short', timeZone: 'America/Santo_Domingo' })
 const formatAmount = (amount: string) => currency.format(Number(amount))
@@ -55,6 +62,7 @@ function App() {
   const [session, setSession] = useState<Session>()
   const [page, setPage] = useState<Page>('Caja')
   const [products, setProducts] = useState<Product[]>([])
+  const [catalogState, setCatalogState] = useState<'loading' | 'ready' | 'failed'>('loading')
   const [sales, setSales] = useState<SaleSummary[]>([])
   const [shift, setShift] = useState<Shift | null>(null)
   const [closing, setClosing] = useState<Shift | null>(null)
@@ -72,10 +80,27 @@ function App() {
   const [busy, setBusy] = useState(false)
   const [showProductForm, setShowProductForm] = useState(false)
   const [movementProduct, setMovementProduct] = useState<Product>()
+  const [mobileMenu, setMobileMenu] = useState(false)
+  const [showCloseShift, setShowCloseShift] = useState(false)
+  const productSearch = useRef<HTMLInputElement>(null)
+  const basketHeading = useRef<HTMLHeadingElement>(null)
   const receiptHeading = useRef<HTMLHeadingElement>(null)
   const user = session?.user
   const csrf = session?.csrf
   const canScan = page === 'Caja' && Boolean(shift) && !busy && !attemptFailed && !checkoutQuote
+
+  useEffect(() => {
+    if (page !== 'Caja' || !user) return
+    function focusSearch(event: globalThis.KeyboardEvent) {
+      if (event.key === 'F2' && !event.altKey && !event.ctrlKey && !event.metaKey) {
+        event.preventDefault()
+        productSearch.current?.select()
+        productSearch.current?.focus()
+      }
+    }
+    window.addEventListener('keydown', focusSearch)
+    return () => window.removeEventListener('keydown', focusSearch)
+  }, [page, user])
 
   useEffect(() => {
     void api<Session>('session').then((data) => {
@@ -85,7 +110,13 @@ function App() {
   }, [])
   useEffect(() => {
     if (!user) return
-    void api<{ products: Product[] }>('products').then((data) => setProducts(data.products)).catch((err) => setError(message(err)))
+    void api<{ products: Product[] }>('products').then((data) => {
+      setProducts(data.products)
+      setCatalogState('ready')
+    }).catch((err) => {
+      setCatalogState('failed')
+      setError(message(err))
+    })
     if (user.sell) {
       void api<ShiftStatus>('shift').then((data) => {
         setShift(data.shift)
@@ -111,6 +142,7 @@ function App() {
   }, 0)
   const total = checkoutQuote ? Number(checkoutQuote.total) : (subtotal + taxes) / 100
   const hasItems = cart.length > 0 || checkoutQuote !== null
+  const basketQuantity = (checkoutQuote?.lines ?? cart).reduce((sum, line) => sum + line.quantity, 0)
 
   async function perform(work: () => Promise<void>) {
     setBusy(true)
@@ -172,6 +204,7 @@ function App() {
       const data = await api<{ shift: Shift }>('shift', csrf, { amount, action, shift_id: shift?.id })
       setShift(action === 'open' ? data.shift : null)
       setClosing(action === 'close' ? data.shift : null)
+      setShowCloseShift(false)
       if (action === 'close') {
         setCart([])
         setSaleCustomer(null)
@@ -193,6 +226,7 @@ function App() {
 
   async function refreshProducts() {
     setProducts((await api<{ products: Product[] }>('products')).products)
+    setCatalogState('ready')
   }
 
   function registerSale() {
@@ -245,6 +279,8 @@ function App() {
     setNotice('')
     setReceipt(undefined)
     setMovementProduct(undefined)
+    setMobileMenu(false)
+    setShowCloseShift(false)
     setPage(nextPage)
   }
 
@@ -289,34 +325,61 @@ function App() {
     </main>
   )
 
+  const modules: { title: string; items: { label: Page; icon: typeof Store; visible: boolean }[] }[] = [
+    { title: 'Operación', items: [
+      { label: 'Caja', icon: Store, visible: user.sell },
+      { label: 'Ventas', icon: ReceiptText, visible: user.sell || user.view_sales },
+      { label: 'Cotizaciones', icon: FileText, visible: user.view_quotes },
+    ] },
+    { title: 'Gestión', items: [
+      { label: 'Inventario', icon: Boxes, visible: true },
+      { label: 'Clientes', icon: UsersRound, visible: user.view_customers },
+      { label: 'Proveedores', icon: Truck, visible: user.view_suppliers },
+      { label: 'Compras', icon: ShoppingBag, visible: user.view_purchases },
+    ] },
+    { title: 'Finanzas', items: [
+      { label: 'Conciliación', icon: Landmark, visible: user.view_reconciliation },
+      { label: 'Reportes', icon: ChartNoAxesCombined, visible: user.view_sales },
+    ] },
+  ]
+  const initials = user.name.trim().split(/\s+/).slice(0, 2).map((part) => part.charAt(0)).join('').toUpperCase()
+
   return (
     <div className="shell">
-      <aside className="sidebar">
-        <div className="brand"><span className="brand-mark">N</span> NovaERP</div>
-        <nav aria-label="Módulos">
-          {user.sell && <button aria-current={page === 'Caja' ? 'page' : undefined} onClick={() => navigate('Caja')}>Caja</button>}
-          <button aria-current={page === 'Inventario' ? 'page' : undefined} onClick={() => navigate('Inventario')}>Inventario</button>
-          {user.view_customers && <button aria-current={page === 'Clientes' ? 'page' : undefined} onClick={() => navigate('Clientes')}>Clientes</button>}
-          {user.view_quotes && <button aria-current={page === 'Cotizaciones' ? 'page' : undefined} onClick={() => navigate('Cotizaciones')}>Cotizaciones</button>}
-          {user.view_suppliers && <button aria-current={page === 'Proveedores' ? 'page' : undefined} onClick={() => navigate('Proveedores')}>Proveedores</button>}
-          {user.view_purchases && <button aria-current={page === 'Compras' ? 'page' : undefined} onClick={() => navigate('Compras')}>Compras</button>}
-          {(user.sell || user.view_sales) && <button aria-current={page === 'Ventas' ? 'page' : undefined} onClick={() => navigate('Ventas')}>Ventas</button>}
-          {user.view_reconciliation && <button aria-current={page === 'Conciliación' ? 'page' : undefined} onClick={() => navigate('Conciliación')}>Conciliación</button>}
-          {user.view_sales && <button aria-current={page === 'Reportes' ? 'page' : undefined} onClick={() => navigate('Reportes')}>Reportes</button>}
+      <aside className={mobileMenu ? 'sidebar menu-expanded' : 'sidebar'}>
+        <div className="sidebar-head">
+          <div className="brand"><span className="brand-mark"><Boxes size={21} aria-hidden="true" /></span> NovaERP</div>
+          <button className="mobile-menu-button" type="button" aria-expanded={mobileMenu} aria-controls="app-modules"
+            onClick={() => setMobileMenu(!mobileMenu)}><Menu size={18} aria-hidden="true" /> Módulos</button>
+        </div>
+        <nav id="app-modules" aria-label="Módulos">
+          {modules.map(({ title, items }) => items.some((item) => item.visible) && (
+            <div className="nav-group" key={title}>
+              <p>{title}</p>
+              {items.filter((item) => item.visible).map(({ label, icon: Icon }) => (
+                <button key={label} aria-current={page === label ? 'page' : undefined} onClick={() => navigate(label)}>
+                  <Icon size={18} aria-hidden="true" />{label}
+                </button>
+              ))}
+            </div>
+          ))}
         </nav>
         <div className="account">
-          <strong>{user.name}</strong>
-          <button disabled={busy || attemptFailed} onClick={() => void perform(async () => {
+          <div className="account-user"><span aria-hidden="true">{initials}</span><strong>{user.name}</strong></div>
+          <button disabled={busy || attemptFailed} aria-label="Cerrar sesión" title="Cerrar sesión" onClick={() => void perform(async () => {
             setSession(await api<Session>('logout', csrf, {}))
             setCart([]); setProducts([]); setSales([]); setShift(null); setClosing(null)
             setPayments([{ method: 'cash', amount: '', reference: '' }]); setReceipt(undefined)
             setCheckout(undefined); setQuery(''); setShowProductForm(false)
             setSaleCustomer(null); setCheckoutQuote(null)
             setMovementProduct(undefined)
-          })}>Cerrar sesión</button>
+            setMobileMenu(false)
+            setShowCloseShift(false)
+            setCatalogState('loading')
+          })}><LogOut size={18} aria-hidden="true" /></button>
         </div>
       </aside>
-      <main className="workspace">
+      <main className={page === 'Caja' ? 'workspace register-workspace' : 'workspace'}>
         <header className="heading">
           <div><h1>{page}</h1></div>
           {page === 'Caja' && <span className={shift ? 'status open' : 'status'}>{shift ? 'Turno abierto' : 'Turno cerrado'}</span>}
@@ -324,14 +387,22 @@ function App() {
         </header>
         {error && <div className="alert" role="alert">{error}</div>}
         {notice && <div className="notice" role="status">{notice}</div>}
-        {page === 'Caja' && <section className="panel shift">
-          <div><h2>{shift ? 'Turno actual' : 'Abrir turno'}</h2>
-            {shift && <p>Efectivo esperado <strong>{currency.format(Number(shift.expected_cash))}</strong></p>}
+        {page === 'Caja' && <section className="panel shift cashier-shift">
+          <div className="shift-identity">
+            <span className="shift-icon"><Wallet size={21} aria-hidden="true" /></span>
+            <div>
+              <h2>{shift ? 'Turno #' + shift.id : 'Abrir turno'}</h2>
+              <p>{shift ? 'Apertura · ' + date.format(new Date(shift.opened_at)) : 'Registra el fondo inicial para comenzar a vender.'}</p>
+            </div>
           </div>
-          <form onSubmit={changeShift} key={shift ? 'close' : 'open'}>
-            <label>{shift ? 'Efectivo contado' : 'Fondo inicial'}<input name="amount" type="number" min="0" step="0.01" required /></label>
-            <button disabled={busy || attemptFailed || (Boolean(shift) && hasItems)}>{shift ? 'Cerrar turno' : 'Abrir turno'}</button>
-          </form>
+          {shift && !showCloseShift ? <div className="shift-current">
+            <div className="shift-cash"><span>Efectivo esperado</span><strong>{formatAmount(shift.expected_cash)}</strong></div>
+            <button type="button" disabled={busy || attemptFailed || hasItems} onClick={() => setShowCloseShift(true)}>Cerrar turno</button>
+          </div> : <form onSubmit={changeShift} key={shift ? 'close' : 'open'}>
+            <label>{shift ? 'Efectivo contado' : 'Fondo inicial'}<input name="amount" type="number" inputMode="decimal" min="0" step="0.01" placeholder="0.00" required /></label>
+            <button className="primary" disabled={busy || attemptFailed || (Boolean(shift) && hasItems)}>{shift ? 'Confirmar cierre' : 'Abrir turno'}</button>
+            {shift && <button type="button" disabled={busy} onClick={() => setShowCloseShift(false)}>Cancelar</button>}
+          </form>}
         </section>}
         {page === 'Caja' && closing && (
           <section className="panel shift-report" aria-labelledby="closing-title">
@@ -401,28 +472,57 @@ function App() {
           </table></div>
             : <p className="empty">Todavía no hay ventas registradas.</p>}
         </section> : (page === 'Caja' || page === 'Inventario') && <div className={page === 'Caja' ? 'register' : undefined}>
-          <section className="panel catalog">
-            <h2>{page === 'Caja' ? 'Productos' : 'Inventario disponible'}</h2>
-            <input aria-label="Buscar productos" placeholder="Busca por nombre, SKU o código de barras" value={query} onChange={(event) => setQuery(event.target.value)} onKeyDown={scan} />
-            {page === 'Caja' && (canScan
-              ? <BarcodeScanner onCode={(code) => addScannedProduct(code, true)} />
-              : <div className="barcode-scanner"><button type="button" disabled>Escanear con cámara</button></div>)}
+          <section className={page === 'Caja' ? 'panel catalog register-catalog' : 'panel catalog'}>
+            <header className="catalog-heading">
+              <h2>{page === 'Caja' ? 'Catálogo de venta' : 'Inventario disponible'}</h2>
+              {page === 'Caja' && catalogState === 'ready' && <small>{filtered.length} {filtered.length === 1 ? 'producto' : 'productos'}</small>}
+            </header>
+            <div className={page === 'Caja' ? 'register-tools' : 'inventory-tools'}>
+              <div className="product-search">
+                {page === 'Caja' && <Search size={18} aria-hidden="true" />}
+                <input ref={productSearch} aria-label="Buscar productos" placeholder="Nombre, SKU o código de barras"
+                  value={query} onChange={(event) => setQuery(event.target.value)} onKeyDown={scan} />
+                {page === 'Caja' && <kbd aria-hidden="true">F2</kbd>}
+              </div>
+              {page === 'Caja' && (canScan
+                ? <BarcodeScanner onCode={(code) => addScannedProduct(code, true)} />
+                : <div className="barcode-scanner"><button type="button" aria-label="Escanear con cámara" disabled>
+                  <Barcode size={18} aria-hidden="true" /><span className="scanner-text">Escanear con cámara</span>
+                  <span className="scanner-short">Cámara</span>
+                </button></div>)}
+            </div>
             {filtered.length ? <div className="table-wrap"><table>
               <thead><tr><th>Producto</th><th className="number">Stock</th><th className="number">Precio</th>
                 {(page === 'Caja' || user.view_movements) && <th aria-label="Acciones" />}</tr></thead>
               <tbody>{filtered.map((product) => <tr key={product.id}>
                 <td><strong>{product.name}</strong><small>{product.sku}</small></td>
-                <td className="number">{product.stock}</td>
+                <td className="number">{page === 'Caja' ? <span className={product.stock ? 'stock-label' : 'stock-label empty-stock'}>
+                  {product.stock || 'Agotado'}
+                </span> : product.stock}</td>
                 <td className="number">{currency.format(Number(product.price))}</td>
-                {page === 'Caja' && <td><button aria-label={'Agregar ' + product.name} disabled={!shift || !product.stock || busy || attemptFailed || Boolean(checkoutQuote)} onClick={() => changeQuantity(product, 1)}>Agregar</button></td>}
+                {page === 'Caja' && <td className="catalog-action"><button aria-label={'Agregar ' + product.name}
+                  disabled={!canScan || product.stock <= (cart.find((line) => line.product.id === product.id)?.quantity ?? 0)}
+                  onClick={() => changeQuantity(product, 1)}><Plus size={17} aria-hidden="true" /><span>Agregar</span></button></td>}
                 {page === 'Inventario' && user.view_movements && <td><button aria-label={'Ver movimientos de ' + product.name}
                   onClick={() => setMovementProduct(product)}>Movimientos</button></td>}
               </tr>)}</tbody>
-            </table></div> : <p className="empty">{query ? 'No encontramos productos con esa búsqueda.' : 'Todavía no hay productos en el catálogo.'}</p>}
+            </table></div> : <div className="empty catalog-empty">
+              {page === 'Caja' && <PackageOpen size={24} aria-hidden="true" />}
+              {catalogState === 'failed' ? <button disabled={busy} onClick={() => void perform(refreshProducts)}>Volver a cargar productos</button>
+                : <p>{catalogState === 'loading' ? 'Cargando productos…'
+                  : query ? 'No encontramos productos con esa búsqueda.' : 'Todavía no hay productos en el catálogo.'}</p>}
+            </div>}
           </section>
           {page === 'Caja' && <section className="panel cart">
-            <h2>Venta actual</h2>
-            {!hasItems && <p className="empty">{shift ? 'Agrega un producto para comenzar.' : 'Abre un turno para agregar productos.'}</p>}
+            <header className="basket-heading">
+              <h2 ref={basketHeading} tabIndex={-1}>Venta actual</h2>
+              <span>{basketQuantity} {basketQuantity === 1 ? 'unidad' : 'unidades'}</span>
+            </header>
+            {!hasItems && <div className="empty-basket">
+              <span><ShoppingBasket size={25} aria-hidden="true" /></span>
+              <strong>Carrito vacío</strong>
+              <p>{shift ? 'Escanea un código o agrega un producto del catálogo.' : 'Abre un turno para agregar productos.'}</p>
+            </div>}
             {checkoutQuote ? <div className="quote-in-cart">
               <strong>Cotización #{checkoutQuote.id} · {checkoutQuote.customer_name}</strong>
               {checkoutQuote.lines.map((line, index) => <p key={index}>{line.quantity} × {line.name}</p>)}
@@ -430,13 +530,13 @@ function App() {
             </div> : user.view_customers && hasItems && <fieldset disabled={busy || attemptFailed}>
               <CustomerPicker customer={saleCustomer} onSelect={setSaleCustomer} optional />
             </fieldset>}
-            {cart.map(({ product, quantity }) => <div className="cart-item" key={product.id}>
-              <strong>{product.name}</strong><div className="stepper">
-                <button disabled={busy || attemptFailed} aria-label={'Quitar una unidad de ' + product.name} onClick={() => changeQuantity(product, -1)}>−</button>
+            {cart.length > 0 && <div className="basket-lines">{cart.map(({ product, quantity }) => <div className="cart-item" key={product.id}>
+              <div><strong>{product.name}</strong><small>{formatAmount(product.price)} c/u</small></div><div className="stepper">
+                <button disabled={busy || attemptFailed} aria-label={'Quitar una unidad de ' + product.name} onClick={() => changeQuantity(product, -1)}><Minus size={16} aria-hidden="true" /></button>
                 <span>{quantity}</span>
-                <button disabled={quantity >= product.stock || busy || attemptFailed} aria-label={'Agregar una unidad de ' + product.name} onClick={() => changeQuantity(product, 1)}>+</button>
+                <button disabled={quantity >= product.stock || busy || attemptFailed} aria-label={'Agregar una unidad de ' + product.name} onClick={() => changeQuantity(product, 1)}><Plus size={16} aria-hidden="true" /></button>
               </div>
-            </div>)}
+            </div>)}</div>}
             <dl><div><dt>Subtotal</dt><dd>{formatAmount(checkoutQuote?.subtotal ?? String(subtotal / 100))}</dd></div>
               <div><dt>ITBIS</dt><dd>{formatAmount(checkoutQuote?.tax ?? String(taxes / 100))}</dd></div>
               <div className="total"><dt>Total</dt><dd>{currency.format(total)}</dd></div>
@@ -444,16 +544,26 @@ function App() {
             {hasItems && <form onSubmit={(event) => { event.preventDefault(); registerSale() }}>
               <fieldset disabled={busy || attemptFailed}>
                 <legend>Medios de pago</legend>
+                {payments.length === 1 && <div className="tender-picker" role="group" aria-label="Método de pago">
+                  {Object.entries(methods).map(([key, text]) => {
+                    const method = key as Payment['method']
+                    const Icon = paymentIcons[method]
+                    return <button key={method} type="button" aria-pressed={payments[0].method === method}
+                      onClick={() => {
+                        if (payments[0].method !== method) updatePayment(0, { method, reference: '', cash_received: undefined })
+                      }}><Icon size={16} aria-hidden="true" />{text}</button>
+                  })}
+                </div>}
                 {payments.map((payment, index) => {
                   const applied = Number(payment.amount || (payments.length === 1 ? total.toFixed(2) : '0'))
                   const change = Math.round(Number(payment.cash_received) * 100) - Math.round(applied * 100)
                   return (
                     <div className="payment" key={index}>
-                      <label>Método<select value={payment.method} onChange={(event) => updatePayment(index, {
+                      {payments.length > 1 && <label>Método<select value={payment.method} onChange={(event) => updatePayment(index, {
                         method: event.target.value as Payment['method'], reference: '', cash_received: undefined,
                       })}>
                         {Object.entries(methods).map(([key, label]) => <option key={key} value={key}>{label}</option>)}
-                      </select></label>
+                      </select></label>}
                       <label>Importe aplicado<input type="number" min="0.01" step="0.01" value={payment.amount}
                         required={payments.length > 1} placeholder={payments.length === 1 ? total.toFixed(2) : ''}
                         onChange={(event) => updatePayment(index, { amount: event.target.value })} /></label>
@@ -476,11 +586,18 @@ function App() {
                 })}
                 <button type="button" disabled={payments.length >= 8} onClick={() => setPayments((current) => [...current, { method: 'cash', amount: '', reference: '' }])}>Agregar otro pago</button>
               </fieldset>
-              <button className="primary charge" disabled={busy || !shift}>{attemptFailed ? 'Reintentar el mismo cobro' : 'Registrar cobro'}</button>
+              <button className="primary charge" disabled={busy || !shift}>
+                <CreditCard size={18} aria-hidden="true" />{attemptFailed ? 'Reintentar el mismo cobro' : 'Registrar cobro'}
+              </button>
               {attemptFailed && <button type="button" disabled={busy} onClick={() => { setAttemptFailed(false); setCart([]); setSaleCustomer(null); clearQuote(); navigate('Ventas') }}>Revisar ventas antes de iniciar otro cobro</button>}
             </form>}
           </section>}
         </div>}
+        {page === 'Caja' && hasItems && <button className="mobile-sale-link" type="button"
+          onClick={() => basketHeading.current?.focus()}>
+          <ShoppingBasket size={19} aria-hidden="true" /><span>Ver venta · {basketQuantity} {basketQuantity === 1 ? 'unidad' : 'unidades'}</span>
+          <strong>{currency.format(total)}</strong><ArrowDown size={16} aria-hidden="true" />
+        </button>}
         {page === 'Inventario' && movementProduct && <StockMovements key={movementProduct.id} product={movementProduct}
           csrf={csrf} viewCounts={user.view_stock_counts} canRecord={user.add_stock_count}
           canReview={user.review_stock_count} onStockChange={refreshProducts}

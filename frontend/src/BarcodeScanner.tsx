@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
+import { Barcode, X } from 'lucide-react'
 import type { IScannerControls } from '@zxing/browser'
 
 type Capture = { stream?: MediaStream; controls?: IScannerControls }
@@ -108,8 +109,10 @@ export function BarcodeScanner({ onCode }: { onCode: (code: string) => void }) {
 
   return (
     <div className="barcode-scanner">
-      {phase === 'idle' ? <button type="button" onClick={() => void start()}>Escanear con cámara</button>
-        : <button type="button" onClick={stop}>Cerrar cámara</button>}
+      {phase === 'idle' ? <button type="button" aria-label="Escanear con cámara" onClick={() => void start()}>
+        <Barcode size={18} aria-hidden="true" /><span className="scanner-text">Escanear con cámara</span>
+        <span className="scanner-short">Cámara</span>
+      </button> : <button type="button" onClick={stop}><X size={18} aria-hidden="true" /><span>Cerrar cámara</span></button>}
       {error && <p className="alert" role="alert">{error}</p>}
       {phase !== 'idle' && <p role="status">{phase === 'starting' ? 'Abriendo cámara…' : 'Coloca un código de barras frente a la cámara.'}</p>}
       <video ref={video} hidden={phase === 'idle'} playsInline muted aria-label="Vista de la cámara para leer códigos" />
