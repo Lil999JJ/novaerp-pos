@@ -13,7 +13,7 @@ import { findScannedProduct } from './barcode'
 import { SaleReturns } from './SaleReturns'
 import { SalesHistory } from './SalesHistory'
 import { ShiftClosingDocument, ShiftClosingsPage, type Shift } from './ShiftClosings'
-import { methods } from './payments'
+import { cashDirections, methods } from './payments'
 import './App.css'
 import './Register.css'
 
@@ -30,6 +30,7 @@ type User = {
 type Session = { user: User | null; csrf: string }
 type Product = { id: number; sku: string; name: string; barcode: string | null; price: string; tax_rate: string; stock: number }
 type ShiftStatus = { shift: Shift | null; last_closed: Shift | null }
+type CashMovementRequest = { shift_id: number; reference: string; direction: string; amount: string; reason: string }
 type CartLine = { product: Product; quantity: number }
 type SaleSummary = { id: number; total: string; created_at: string }
 type Payment = { method: keyof typeof methods; amount: string; reference: string; cash_received?: string }
@@ -76,6 +77,8 @@ function App() {
   const [movementProduct, setMovementProduct] = useState<Product>()
   const [mobileMenu, setMobileMenu] = useState(false)
   const [showCloseShift, setShowCloseShift] = useState(false)
+  const [showCashMovement, setShowCashMovement] = useState(false)
+  const [cashAttempt, setCashAttempt] = useState<CashMovementRequest>()
   const productSearch = useRef<HTMLInputElement>(null)
   const basketHeading = useRef<HTMLHeadingElement>(null)
   const receiptHeading = useRef<HTMLHeadingElement>(null)
@@ -195,11 +198,37 @@ function App() {
       setShift(action === 'open' ? data.shift : null)
       setClosing(action === 'close' ? data.shift : null)
       setShowCloseShift(false)
+      setShowCashMovement(false)
       if (action === 'close') {
         setCart([])
         setSaleCustomer(null)
         setReceipt(undefined)
       }
+    })
+  }
+
+  function saveCashMovement(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    if (!shift || busy) return
+    const fields = new FormData(event.currentTarget)
+    const payload = cashAttempt ?? {
+      shift_id: shift.id, reference: crypto.randomUUID(),
+      direction: String(fields.get('direction')), amount: String(fields.get('amount')), reason: String(fields.get('reason')),
+    }
+    setCashAttempt(payload)
+    void perform(async () => {
+      try {
+        await api('shift/movements', csrf, payload)
+      } catch (failure) {
+        if (failure instanceof ApiError && failure.status >= 400 && failure.status < 500) setCashAttempt(undefined)
+        throw failure
+      }
+      const current = await api<ShiftStatus>('shift')
+      setShift(current.shift)
+      setClosing(current.last_closed)
+      setCashAttempt(undefined)
+      setShowCashMovement(false)
+      setNotice('Movimiento de efectivo registrado.')
     })
   }
 
@@ -366,6 +395,8 @@ function App() {
             setMovementProduct(undefined)
             setMobileMenu(false)
             setShowCloseShift(false)
+            setShowCashMovement(false)
+            setCashAttempt(undefined)
             setCatalogState('loading')
           })}><LogOut size={18} aria-hidden="true" /></button>
         </div>
@@ -388,13 +419,28 @@ function App() {
           </div>
           {shift && !showCloseShift ? <div className="shift-current">
             <div className="shift-cash"><span>Efectivo esperado</span><strong>{formatAmount(shift.expected_cash)}</strong></div>
-            <button type="button" disabled={busy || attemptFailed || hasItems} onClick={() => setShowCloseShift(true)}>Cerrar turno</button>
+            <div className="document-actions">
+              <button type="button" aria-expanded={showCashMovement} disabled={busy || Boolean(cashAttempt)}
+                onClick={() => setShowCashMovement(!showCashMovement)}>Movimiento de efectivo</button>
+              <button type="button" disabled={busy || attemptFailed || hasItems || Boolean(cashAttempt)}
+                onClick={() => { setShowCashMovement(false); setShowCloseShift(true) }}>Cerrar turno</button>
+            </div>
           </div> : <form onSubmit={changeShift} key={shift ? 'close' : 'open'}>
             <label>{shift ? 'Efectivo contado' : 'Fondo inicial'}<input name="amount" type="number" inputMode="decimal" min="0" step="0.01" placeholder="0.00" required /></label>
             <button className="primary" disabled={busy || attemptFailed || (Boolean(shift) && hasItems)}>{shift ? 'Confirmar cierre' : 'Abrir turno'}</button>
             {shift && <button type="button" disabled={busy} onClick={() => setShowCloseShift(false)}>Cancelar</button>}
           </form>}
         </section>}
+        {page === 'Caja' && shift && showCashMovement && <form className="panel finance-filters" onSubmit={saveCashMovement}>
+          <label>Tipo de movimiento<select name="direction" defaultValue={cashAttempt?.direction ?? 'in'} disabled={Boolean(cashAttempt)}>
+            {Object.entries(cashDirections).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+          </select></label>
+          <label>Importe<input name="amount" type="number" inputMode="decimal" min="0.01" max="9999999999.99"
+            step="0.01" required defaultValue={cashAttempt?.amount} disabled={Boolean(cashAttempt)} /></label>
+          <label>Motivo<input name="reason" required maxLength={180} defaultValue={cashAttempt?.reason} disabled={Boolean(cashAttempt)} /></label>
+          <button className="primary" disabled={busy}>{cashAttempt && !busy ? 'Reintentar registro' : 'Registrar movimiento'}</button>
+          <button type="button" disabled={busy || Boolean(cashAttempt)} onClick={() => setShowCashMovement(false)}>Cancelar</button>
+        </form>}
         {page === 'Caja' && closing && <ShiftClosingDocument closing={closing} cashier={user.name} />}
         {page === 'Inventario' && user.manage_inventory && showProductForm && <form className="panel product-form" onSubmit={addProduct}>
           <h2>Registrar producto</h2>

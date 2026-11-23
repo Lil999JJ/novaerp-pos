@@ -48,6 +48,10 @@ pnpm --dir frontend build
 
 ## Cierres de caja
 
+Con un turno abierto, **Caja → Movimiento de efectivo** registra entradas o salidas
+con importe y motivo. El movimiento actualiza el efectivo esperado y queda en el
+detalle del cierre. Una salida que supere el efectivo esperado se rechaza.
+
 En **Cierres de caja**, Supervisión puede filtrar los cierres por usuario del cajero
 y fecha de cierre en Santo Domingo, consultar el arqueo e imprimirlo. En una base
 existente, ejecuta `setup_roles` para habilitar el permiso del grupo Supervisión.

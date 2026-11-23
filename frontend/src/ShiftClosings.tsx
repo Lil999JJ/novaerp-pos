@@ -1,12 +1,15 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { api, message } from './api'
-import { methods } from './payments'
+import { cashDirections, methods } from './payments'
+
+type CashMovement = { id: number; direction: keyof typeof cashDirections; amount: string; reason: string; created_at: string }
 
 export type Shift = {
   id: number; opened_at: string; closed_at: string | null
   opening_cash: string; expected_cash: string; counted_cash: string | null; difference: string | null
   sale_count: number; sales_total: string
   refunded_total: string; refunded_cash: string; voided_total: string
+  cash_in: string; cash_out: string; cash_movements: CashMovement[]
   payment_totals: { method: keyof typeof methods; confirmed: string; pending: string; refunded: string; voided: string }[]
 }
 
@@ -48,6 +51,8 @@ export function ShiftClosingDocument({ closing, cashier, onClose }: {
         <div><dt>Reembolsos en efectivo</dt><dd>{amount(closing.refunded_cash)}</dd></div>
         <div><dt>Anulado sin reembolso</dt><dd>{amount(closing.voided_total)}</dd></div>
         <div><dt>Fondo inicial</dt><dd>{amount(closing.opening_cash)}</dd></div>
+        <div><dt>Entradas de efectivo</dt><dd>{amount(closing.cash_in)}</dd></div>
+        <div><dt>Salidas de efectivo</dt><dd>{amount(closing.cash_out)}</dd></div>
         <div><dt>Efectivo esperado</dt><dd>{amount(closing.expected_cash)}</dd></div>
         <div><dt>Efectivo contado</dt><dd>{amount(closing.counted_cash)}</dd></div>
         <div><dt>Diferencia de caja</dt><dd>{amount(closing.difference)}</dd></div>
@@ -66,6 +71,14 @@ export function ShiftClosingDocument({ closing, cashier, onClose }: {
           </tr>
         ))}</tbody>
       </table></div>
+      {closing.cash_movements.length > 0 && <div className="table-wrap"><table>
+        <caption>Movimientos de efectivo del turno</caption>
+        <thead><tr><th>Fecha</th><th>Tipo</th><th>Motivo</th><th className="number">Importe</th></tr></thead>
+        <tbody>{closing.cash_movements.map((movement) => <tr key={movement.id}>
+          <td>{time(movement.created_at)}</td><td>{cashDirections[movement.direction]}</td>
+          <td>{movement.reason}</td><td className="number">{amount(movement.amount)}</td>
+        </tr>)}</tbody>
+      </table></div>}
     </section>
   )
 }

@@ -37,6 +37,26 @@ class Shift(models.Model):
         ]
 
 
+class CashMovement(models.Model):
+    class Direction(models.TextChoices):
+        IN = "in", "Entrada"
+        OUT = "out", "Salida"
+
+    shift = models.ForeignKey(Shift, on_delete=models.PROTECT, related_name="cash_movements", db_index=False)
+    reference = models.UUIDField(editable=False)
+    direction = models.CharField(max_length=3, choices=Direction.choices)
+    amount = models.DecimalField(max_digits=12, decimal_places=2)
+    reason = models.CharField(max_length=180)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(fields=["shift", "reference"], name="unique_shift_cash_reference"),
+            models.CheckConstraint(condition=Q(amount__gt=0), name="positive_cash_movement_amount"),
+            models.CheckConstraint(condition=Q(direction__in=["in", "out"]), name="valid_cash_movement_direction"),
+        ]
+
+
 class Customer(models.Model):
     name = models.CharField(max_length=140)
     document = models.CharField(max_length=11, unique=True, null=True, blank=True)

@@ -19,7 +19,7 @@ from django.http import JsonResponse
 from django.middleware.csrf import get_token
 from django.utils import timezone
 
-from .models import Customer, Payment, Product, Quote, QuoteLine, ReturnPayment, Sale, SaleLine, Shift, StockMovement
+from .models import CashMovement, Customer, Payment, Product, Quote, QuoteLine, ReturnPayment, Sale, SaleLine, Shift, StockMovement
 
 CENT = Decimal("0.01")
 ZERO = Decimal("0.00")
@@ -234,7 +234,17 @@ def shift_data(current):
         sale_count=Count("id"), sales_total=Sum("total", default=ZERO),
     )
     cash_refunds = refunds.get(Payment.Method.CASH, ZERO)
-    expected = current.opening_cash + payments.get((Payment.Method.CASH, False), ZERO) - cash_refunds
+    movements = current.cash_movements.aggregate(
+        cash_in=Sum("amount", filter=Q(direction=CashMovement.Direction.IN), default=ZERO),
+        cash_out=Sum("amount", filter=Q(direction=CashMovement.Direction.OUT), default=ZERO),
+    )
+    expected = (
+        current.opening_cash + payments.get((Payment.Method.CASH, False), ZERO) - cash_refunds
+        + movements["cash_in"] - movements["cash_out"]
+    )
+    closed_movements = list(current.cash_movements.order_by("id").values(
+        "id", "direction", "amount", "reason", "created_at",
+    )) if current.closed_at else []
     return {
         "id": current.id, "opened_at": current.opened_at,
         "opening_cash": current.opening_cash, "expected_cash": expected,
@@ -244,6 +254,8 @@ def shift_data(current):
         "refunded_total": sum(refunds.values(), ZERO),
         "refunded_cash": cash_refunds,
         "voided_total": sum(voided.values(), ZERO),
+        "cash_movements": closed_movements,
+        **movements,
         **sales_totals,
     }
 
@@ -277,6 +289,39 @@ def shift(request):
         else:
             return error("El turno cambió. Actualiza la caja.", 409)
         return JsonResponse({"shift": shift_data(current)})
+
+
+@endpoint("POST")
+def cash_movement(request):
+    if not request.user.has_perm("pos.add_sale"):
+        return error("No tienes permiso para registrar movimientos de caja.", 403)
+    data = body(request)
+    shift_id = object_id(data["shift_id"])
+    reference = UUID(str(data["reference"]))
+    direction = CashMovement.Direction(data["direction"])
+    amount = money(data["amount"])
+    reason = string(data["reason"], 180)
+    if amount <= ZERO or not reason or "\x00" in reason:
+        return error("Escribe un importe mayor a cero y el motivo del movimiento.")
+
+    with transaction.atomic():
+        User.objects.select_for_update().get(pk=request.user.pk)
+        current = Shift.objects.select_for_update().filter(pk=shift_id, cashier=request.user).first()
+        if current is None:
+            return error("No encontramos tu turno de caja.", 404)
+        existing = current.cash_movements.filter(reference=reference).first()
+        if existing:
+            if (existing.direction, existing.amount, existing.reason) != (direction, amount, reason):
+                return error("Esta solicitud ya se usó para otro movimiento.", 409)
+            return JsonResponse({"id": existing.id})
+        if current.closed_at:
+            return error("El turno ya cerró. Actualiza la caja.", 409)
+        if direction == CashMovement.Direction.OUT and amount > shift_data(current)["expected_cash"]:
+            return error("La salida supera el efectivo esperado en caja.", 409)
+        movement = current.cash_movements.create(
+            reference=reference, direction=direction, amount=amount, reason=reason,
+        )
+        return JsonResponse({"id": movement.id}, status=201)
 
 
 @endpoint("GET")

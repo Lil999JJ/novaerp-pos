@@ -57,7 +57,7 @@ a.button-link { color: #392a58; border-color: #ccc3d9; }
 .shift-identity, .shift-current { display: flex; align-items: center; gap: 13px; }
 .shift-icon { display: grid; place-items: center; background: var(--app-accent-wash); color: #503187; border-radius: 10px; width: 42px; height: 42px; flex: 0 0 auto; }
 .shift-identity p { margin-top: 3px; font-size: .82rem; }
-.shift-current { gap: 22px; }
+.shift-current { flex-wrap: wrap; gap: 13px 22px; }
 .shift-cash { display: grid; gap: 3px; }
 .shift-cash span { font-size: .75rem; color: var(--app-muted); }
 .shift-cash strong { font-size: 1.05rem; font-variant-numeric: tabular-nums; }

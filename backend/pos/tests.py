@@ -8,7 +8,7 @@ from django.contrib.auth.models import Permission, User
 from django.test import Client, TestCase
 from django.utils import timezone
 
-from .models import Customer, Product, Quote, Sale
+from .models import CashMovement, Customer, Product, Quote, Sale
 
 
 class CheckoutTests(TestCase):
@@ -33,6 +33,55 @@ class CheckoutTests(TestCase):
 
     def checkout(self):
         return self.client.post("/api/sales/", self.payload, content_type="application/json")
+
+    def move_cash(self, **payload):
+        return self.client.post("/api/shift/movements/", payload, content_type="application/json")
+
+    def test_cash_movements_update_and_remain_in_closing(self):
+        self.assertEqual(self.checkout().status_code, 201)
+        shift_id = self.client.get("/api/shift/").json()["shift"]["id"]
+        deposit = {
+            "shift_id": shift_id, "reference": str(uuid4()), "direction": "in", "amount": "75.00",
+            "reason": "  Cambio adicional  ",
+        }
+        saved = self.move_cash(**deposit)
+        self.assertEqual(saved.status_code, 201, saved.json())
+        retry = self.move_cash(**deposit)
+        self.assertEqual(retry.status_code, 200)
+        self.assertEqual(retry.json(), saved.json())
+        self.assertEqual(self.move_cash(**(deposit | {"amount": "76"})).status_code, 409)
+
+        withdrawal = deposit | {"reference": str(uuid4()), "direction": "out", "reason": "Retiro a caja fuerte"}
+        self.assertEqual(self.move_cash(**(withdrawal | {"amount": "626"})).status_code, 409)
+        self.assertEqual(self.move_cash(**(withdrawal | {"amount": "40"})).status_code, 201)
+        current = self.client.get("/api/shift/").json()["shift"]
+        self.assertEqual(Decimal(current["expected_cash"]), Decimal("585.00"))
+
+        response = self.client.post("/api/shift/", {
+            "action": "close", "shift_id": shift_id, "amount": "580.00",
+        }, content_type="application/json")
+        self.assertEqual(response.status_code, 200)
+        closing = response.json()["shift"]
+        self.assertEqual(Decimal(closing["difference"]), Decimal("-5.00"))
+        self.assertEqual(Decimal(closing["cash_in"]), Decimal("75.00"))
+        self.assertEqual(Decimal(closing["cash_out"]), Decimal("40.00"))
+        self.assertEqual([row["reason"] for row in closing["cash_movements"]], ["Cambio adicional", "Retiro a caja fuerte"])
+        self.assertEqual(self.client.get("/api/shift/").json()["last_closed"], closing)
+        self.assertEqual(self.move_cash(**(deposit | {"reference": str(uuid4())})).status_code, 409)
+        self.assertEqual(self.move_cash(**deposit).status_code, 200)
+        self.assertEqual(CashMovement.objects.count(), 2)
+
+    def test_cash_movement_validates_permissions_shift_and_reason(self):
+        shift_id = self.client.get("/api/shift/").json()["shift"]["id"]
+        fields = {"shift_id": shift_id, "reference": str(uuid4()), "direction": "in", "amount": "1", "reason": "Cambio"}
+        self.assertEqual(self.move_cash(**(fields | {"reason": "  "})).status_code, 400)
+        self.assertEqual(self.move_cash(**(fields | {"amount": "0"})).status_code, 400)
+        other = User.objects.create_user("otra-caja")
+        self.client.force_login(other)
+        self.assertEqual(self.move_cash(**fields).status_code, 403)
+        other.user_permissions.set(self.user.user_permissions.all())
+        self.assertEqual(self.move_cash(**fields).status_code, 404)
+        self.assertFalse(CashMovement.objects.exists())
 
     def test_mixed_payment_is_atomic_and_retry_does_not_decrement_stock(self):
         first = self.checkout()
