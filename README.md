@@ -34,6 +34,8 @@ pnpm dev
 
 Abre http://localhost:5173. Vite reenvía `/api` a Django. Para probar la caja,
 registra un producto en Inventario, abre un turno y registra una venta.
+Si el puerto 8000 está ocupado, inicia Django en otro puerto y configura
+`$env:NOVAERP_API_TARGET = 'http://127.0.0.1:8015'` antes de ejecutar `pnpm dev`.
 
 ## Pruebas
 
