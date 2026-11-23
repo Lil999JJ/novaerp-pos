@@ -37,11 +37,50 @@ class Shift(models.Model):
         ]
 
 
+class Customer(models.Model):
+    name = models.CharField(max_length=140)
+    document = models.CharField(max_length=11, unique=True, null=True, blank=True)
+    email = models.EmailField(blank=True)
+    phone = models.CharField(max_length=32, blank=True)
+
+    class Meta:
+        ordering = ["name", "id"]
+
+
+class Quote(models.Model):
+    customer = models.ForeignKey(Customer, on_delete=models.PROTECT)
+    customer_name = models.CharField(max_length=140)
+    created_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT)
+    created_at = models.DateTimeField(auto_now_add=True)
+    expires_on = models.DateField()
+    subtotal = models.DecimalField(max_digits=12, decimal_places=2)
+    tax = models.DecimalField(max_digits=12, decimal_places=2)
+    total = models.DecimalField(max_digits=12, decimal_places=2)
+
+
+class QuoteLine(models.Model):
+    quote = models.ForeignKey(Quote, related_name="lines", on_delete=models.PROTECT)
+    product = models.ForeignKey(Product, on_delete=models.PROTECT)
+    name = models.CharField(max_length=140)
+    unit_price = models.DecimalField(max_digits=12, decimal_places=2)
+    quantity = models.PositiveIntegerField()
+    tax = models.DecimalField(max_digits=12, decimal_places=2)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(fields=["quote", "product"], name="unique_quote_product"),
+            models.CheckConstraint(condition=Q(quantity__gt=0), name="positive_quote_quantity"),
+        ]
+
+
 class Sale(models.Model):
     shift = models.ForeignKey(Shift, on_delete=models.PROTECT)
     reference = models.UUIDField(unique=True, editable=False)
     fingerprint = models.CharField(max_length=64, editable=False)
     created_at = models.DateTimeField(auto_now_add=True, db_index=True)
+    quote = models.OneToOneField(Quote, on_delete=models.PROTECT, null=True, blank=True)
+    customer = models.ForeignKey(Customer, on_delete=models.PROTECT, null=True, blank=True)
+    customer_name = models.CharField(max_length=140, blank=True)
     subtotal = models.DecimalField(max_digits=12, decimal_places=2)
     tax = models.DecimalField(max_digits=12, decimal_places=2)
     total = models.DecimalField(max_digits=12, decimal_places=2)

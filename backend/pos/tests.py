@@ -1,10 +1,12 @@
+from datetime import timedelta
 from decimal import Decimal
 from uuid import uuid4
 
 from django.contrib.auth.models import Permission, User
 from django.test import Client, TestCase
+from django.utils import timezone
 
-from .models import Product, Sale
+from .models import Customer, Product, Quote, Sale
 
 
 class CheckoutTests(TestCase):
@@ -111,6 +113,79 @@ class CheckoutTests(TestCase):
         )
         self.assertEqual(response.status_code, 409)
         self.assertEqual(self.client.get("/api/shift/").json()["shift"]["id"], current["id"])
+
+    def grant(self, *permissions):
+        self.user.user_permissions.add(*Permission.objects.filter(
+            content_type__app_label="pos", codename__in=permissions,
+        ))
+
+    def test_customer_search_and_update_require_permissions(self):
+        fields = {"name": "Cliente Demo", "document": "001-1234567-8", "email": "demo@example.com"}
+        self.assertEqual(self.client.get("/api/customers/").status_code, 403)
+        self.grant("add_customer", "view_customer")
+        endpoint = "/api/customers/"
+        created = self.client.post(endpoint, fields, content_type="application/json")
+        self.assertEqual(created.status_code, 201)
+        self.assertEqual(self.client.post(endpoint, fields, content_type="application/json").status_code, 409)
+        customer = created.json()["customer"]
+        self.assertEqual(customer["document"], "00112345678")
+        found = self.client.get(endpoint, {"q": "001-123"}).json()["customers"]
+        self.assertEqual(found, [customer])
+        detail = f'{endpoint}{customer["id"]}/'
+        self.assertEqual(self.client.post(detail, fields, content_type="application/json").status_code, 403)
+        self.grant("change_customer")
+        fields["name"] = "Cliente actualizado"
+        changed = self.client.post(detail, fields, content_type="application/json")
+        self.assertEqual(changed.json()["customer"]["name"], fields["name"])
+
+    def test_quote_conversion_preserves_price_and_cannot_sell_twice(self):
+        self.grant("view_customer", "add_quote", "view_quote")
+        customer = Customer.objects.create(name="Cliente original")
+        quote_response = self.client.post("/api/quotes/", {
+            "customer_id": customer.id, "expires_on": timezone.localdate().isoformat(),
+            "items": [{"product": self.product.id, "quantity": 1}],
+        }, content_type="application/json")
+        self.assertEqual(quote_response.status_code, 201)
+        quote = quote_response.json()["quote"]
+        self.assertEqual(quote["total"], "118.00")
+        self.product.refresh_from_db()
+        self.assertEqual(self.product.stock, 1)
+        Product.objects.filter(pk=self.product.id).update(price="300.00")
+        Customer.objects.filter(pk=customer.id).update(name="Cliente actualizado")
+        del self.payload["items"]
+        self.payload["quote_id"] = quote["id"]
+        sold = self.checkout()
+        self.assertEqual(sold.status_code, 201)
+        sale = sold.json()["sale"]
+        self.assertEqual(sale["total"], "118.00")
+        self.assertEqual(sale["customer_name"], "Cliente original")
+        self.assertEqual(Sale.objects.get(pk=sale["id"]).customer_id, customer.id)
+        self.assertEqual(self.checkout().json(), sold.json())
+        self.payload["reference"] = str(uuid4())
+        self.assertEqual(self.checkout().status_code, 409)
+        self.assertEqual(Sale.objects.count(), 1)
+        self.product.refresh_from_db()
+        self.assertEqual(self.product.stock, 0)
+        detail = self.client.get(f'/api/quotes/{quote["id"]}/').json()["quote"]
+        self.assertEqual(detail["sale_id"], sale["id"])
+
+    def test_quote_revalidates_stock_and_expiry_before_charging(self):
+        self.grant("view_customer", "add_quote", "view_quote")
+        customer = Customer.objects.create(name="Cliente Demo")
+        today = timezone.localdate()
+        quote_response = self.client.post("/api/quotes/", {
+            "customer_id": customer.id, "expires_on": today.isoformat(),
+            "items": [{"product": self.product.id, "quantity": 1}],
+        }, content_type="application/json")
+        self.assertEqual(quote_response.status_code, 201)
+        del self.payload["items"]
+        self.payload["quote_id"] = quote_response.json()["quote"]["id"]
+        Product.objects.filter(pk=self.product.id).update(stock=0)
+        self.assertEqual(self.checkout().status_code, 409)
+        Product.objects.filter(pk=self.product.id).update(stock=1)
+        Quote.objects.filter(pk=self.payload["quote_id"]).update(expires_on=today - timedelta(days=1))
+        self.assertEqual(self.checkout().status_code, 409)
+        self.assertFalse(Sale.objects.exists())
 
     def test_authentication_and_csrf_are_required(self):
         anonymous = Client(enforce_csrf_checks=True)

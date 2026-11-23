@@ -55,7 +55,15 @@ El frontend espera una ruta `/api` del mismo origen. En Pages, configura el
 proxy HTTPS de esa ruta hacia Render antes de desplegar. Conserva las
 credenciales en el entorno del backend.
 
-La primera entrega tiene un catálogo compartido y turnos por cajero. Los
-pagos no electrónicos quedan como registros operativos. Depósitos y
-transferencias se guardan como pendientes. La conciliación, el manejo de
-sucursales, MFA, compras, cotizaciones, cámara e IA forman parte de entregas posteriores.
+El catálogo es compartido y los turnos son por cajero. Depósitos y
+transferencias se registran como pendientes de verificación.
+
+En **Clientes** puedes registrar y buscar personas o empresas. Supervisión
+también puede editar sus fichas. En **Cotizaciones** puedes preparar una oferta
+con vigencia, imprimirla y llevarla a caja. El cobro conserva los precios e
+impuestos cotizados y verifica que la mercancía esté disponible. Ejecuta
+`setup_roles` después de migrar una base existente para conceder los nuevos
+permisos a los grupos iniciales.
+
+Conciliación, sucursales, MFA, compras, cámara e IA quedan para entregas
+posteriores.

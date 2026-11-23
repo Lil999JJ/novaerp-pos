@@ -1,7 +1,13 @@
 import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from 'react'
+import { api as request, ApiError, message } from './api'
+import { CustomerPicker, CustomersPage, QuotesPage, type Customer, type Quote } from './Commerce'
 import './App.css'
 
-type User = { name: string; manage_inventory: boolean; sell: boolean; view_sales: boolean }
+type User = {
+  name: string; manage_inventory: boolean; sell: boolean; view_sales: boolean
+  view_customers: boolean; add_customer: boolean; change_customer: boolean
+  view_quotes: boolean; add_quote: boolean
+}
 type Session = { user: User | null; csrf: string }
 type Product = { id: number; sku: string; name: string; barcode: string | null; price: string; tax_rate: string; stock: number }
 type Shift = {
@@ -15,35 +21,22 @@ type CartLine = { product: Product; quantity: number }
 type SaleSummary = { id: number; total: string; created_at: string }
 type Payment = { method: keyof typeof methods; amount: string; reference: string }
 type Receipt = SaleSummary & {
-  subtotal: string; tax: string
+  subtotal: string; tax: string; customer_name: string; quote_id: number | null
   lines: { name: string; quantity: number; unit_price: string }[]
   payments: (Payment & { pending: boolean })[]
 }
-type Page = 'Caja' | 'Inventario' | 'Ventas'
+type Page = 'Caja' | 'Inventario' | 'Ventas' | 'Clientes' | 'Cotizaciones'
+type Checkout = {
+  reference: string; payments: Payment[]; quote_id?: number; customer_id?: number
+  items?: { product: number; quantity: number }[]
+}
 
 const methods = { cash: 'Efectivo', card: 'Tarjeta', deposit: 'Depósito', transfer: 'Transferencia' }
 const currency = new Intl.NumberFormat('es-DO', { style: 'currency', currency: 'DOP' })
 const date = new Intl.DateTimeFormat('es-DO', { dateStyle: 'medium', timeStyle: 'short', timeZone: 'America/Santo_Domingo' })
-const message = (error: unknown) => error instanceof Error ? error.message : 'La operación no pudo completarse.'
 const formatAmount = (amount: string) => currency.format(Number(amount))
 
-class ApiError extends Error {
-  readonly status: number
-  constructor(message: string, status: number) {
-    super(message)
-    this.status = status
-  }
-}
-
-async function api<T>(path: string, csrf?: string, payload?: unknown): Promise<T> {
-  const response = await fetch('/api/' + path + '/', payload === undefined ? {} : {
-    method: 'POST', headers: { 'Content-Type': 'application/json', 'X-CSRFToken': csrf ?? '' },
-    body: JSON.stringify(payload),
-  })
-  const result = await response.json().catch(() => ({}))
-  if (!response.ok) throw new ApiError(result.error ?? 'El servidor no está disponible. Intenta de nuevo.', response.status)
-  return result as T
-}
+const api = <T,>(path: string, csrf?: string, payload?: unknown) => request<T>(path + '/', csrf, payload)
 
 function App() {
   const [session, setSession] = useState<Session>()
@@ -55,7 +48,9 @@ function App() {
   const [cart, setCart] = useState<CartLine[]>([])
   const [query, setQuery] = useState('')
   const [payments, setPayments] = useState<Payment[]>([{ method: 'cash', amount: '', reference: '' }])
-  const [checkout, setCheckout] = useState<{ reference: string; items: { product: number; quantity: number }[]; payments: Payment[] }>()
+  const [checkout, setCheckout] = useState<Checkout>()
+  const [saleCustomer, setSaleCustomer] = useState<Customer | null>(null)
+  const [checkoutQuote, setCheckoutQuote] = useState<Quote | null>(null)
   const [attemptFailed, setAttemptFailed] = useState(false)
   const [receipt, setReceipt] = useState<Receipt>()
   const [error, setError] = useState('')
@@ -98,7 +93,8 @@ function App() {
     const net = Math.round(Number(product.price) * 100) * quantity
     return sum + Number((BigInt(net) * BigInt(Math.round(Number(product.tax_rate) * 100)) + 5000n) / 10000n)
   }, 0)
-  const total = (subtotal + taxes) / 100
+  const total = checkoutQuote ? Number(checkoutQuote.total) : (subtotal + taxes) / 100
+  const hasItems = cart.length > 0 || checkoutQuote !== null
 
   async function perform(work: () => Promise<void>) {
     setBusy(true)
@@ -128,7 +124,7 @@ function App() {
   }
 
   function scan(event: KeyboardEvent<HTMLInputElement>) {
-    if (event.key !== 'Enter' || page !== 'Caja' || !shift || busy || attemptFailed) return
+    if (event.key !== 'Enter' || page !== 'Caja' || !shift || busy || attemptFailed || checkoutQuote) return
     const code = query.trim()
     const found = products.find((product) => product.barcode === code || product.sku === code)
     if (found && found.stock > 0) {
@@ -147,6 +143,7 @@ function App() {
       setClosing(action === 'close' ? data.shift : null)
       if (action === 'close') {
         setCart([])
+        setSaleCustomer(null)
         setReceipt(undefined)
       }
     })
@@ -166,7 +163,10 @@ function App() {
   function registerSale() {
     const submission = checkout ?? {
       reference: crypto.randomUUID(),
-      items: cart.map(({ product, quantity }) => ({ product: product.id, quantity })),
+      ...(checkoutQuote ? { quote_id: checkoutQuote.id } : {
+        items: cart.map(({ product, quantity }) => ({ product: product.id, quantity })),
+        customer_id: saleCustomer?.id,
+      }),
       payments: payments.map((payment, index) => ({
         ...payment, amount: payment.amount || (index === 0 && payments.length === 1 ? total.toFixed(2) : ''),
       })),
@@ -188,6 +188,8 @@ function App() {
       setCheckout(undefined)
       setReceipt(result.sale)
       setCart([])
+      setSaleCustomer(null)
+      setCheckoutQuote(null)
       setPayments([{ method: 'cash', amount: '', reference: '' }])
       const [catalog, current] = await Promise.all([
         api<{ products: Product[] }>('products'), api<{ shift: Shift | null }>('shift'),
@@ -216,6 +218,18 @@ function App() {
     })
   }
 
+  function loadQuote(quote: Quote) {
+    setCheckoutQuote(quote)
+    setSaleCustomer(null)
+    navigate('Caja')
+  }
+
+  function clearQuote() {
+    setCheckoutQuote(null)
+    setCheckout(undefined)
+    setPayments([{ method: 'cash', amount: '', reference: '' }])
+  }
+
   if (!user) return (
     <main className="login">
       <div className="login-brand"><span className="brand-mark">N</span> NovaERP</div>
@@ -238,6 +252,8 @@ function App() {
         <nav aria-label="Módulos">
           {user.sell && <button aria-current={page === 'Caja' ? 'page' : undefined} onClick={() => navigate('Caja')}>Caja</button>}
           <button aria-current={page === 'Inventario' ? 'page' : undefined} onClick={() => navigate('Inventario')}>Inventario</button>
+          {user.view_customers && <button aria-current={page === 'Clientes' ? 'page' : undefined} onClick={() => navigate('Clientes')}>Clientes</button>}
+          {user.view_quotes && <button aria-current={page === 'Cotizaciones' ? 'page' : undefined} onClick={() => navigate('Cotizaciones')}>Cotizaciones</button>}
           {(user.sell || user.view_sales) && <button aria-current={page === 'Ventas' ? 'page' : undefined} onClick={() => navigate('Ventas')}>Ventas</button>}
         </nav>
         <div className="account">
@@ -247,12 +263,13 @@ function App() {
             setCart([]); setProducts([]); setSales([]); setShift(null); setClosing(null)
             setPayments([{ method: 'cash', amount: '', reference: '' }]); setReceipt(undefined)
             setCheckout(undefined); setQuery(''); setShowProductForm(false)
+            setSaleCustomer(null); setCheckoutQuote(null)
           })}>Cerrar sesión</button>
         </div>
       </aside>
       <main className="workspace">
         <header className="heading">
-          <div><h1>{page}</h1><p>{page === 'Caja' ? 'Punto de venta' : page === 'Inventario' ? 'Catálogo y existencias' : 'Actividad de ventas'}</p></div>
+          <div><h1>{page}</h1></div>
           {page === 'Caja' && <span className={shift ? 'status open' : 'status'}>{shift ? 'Turno abierto' : 'Turno cerrado'}</span>}
           {page === 'Inventario' && user.manage_inventory && <button className="primary" onClick={() => setShowProductForm(!showProductForm)}>{showProductForm ? 'Ocultar formulario' : 'Nuevo producto'}</button>}
         </header>
@@ -264,7 +281,7 @@ function App() {
           </div>
           <form onSubmit={changeShift} key={shift ? 'close' : 'open'}>
             <label>{shift ? 'Efectivo contado' : 'Fondo inicial'}<input name="amount" type="number" min="0" step="0.01" required /></label>
-            <button disabled={busy || attemptFailed || (Boolean(shift) && cart.length > 0)}>{shift ? 'Cerrar turno' : 'Abrir turno'}</button>
+            <button disabled={busy || attemptFailed || (Boolean(shift) && hasItems)}>{shift ? 'Cerrar turno' : 'Abrir turno'}</button>
           </form>
         </section>}
         {page === 'Caja' && closing && (
@@ -310,6 +327,10 @@ function App() {
           </div>
           <button className="primary" disabled={busy}>Guardar producto</button>
         </form>}
+        {page === 'Clientes' && <CustomersPage csrf={csrf} canAdd={user.add_customer} canEdit={user.change_customer} />}
+        {page === 'Cotizaciones' && <QuotesPage csrf={csrf} products={products}
+          canAdd={user.add_quote && user.view_customers} canSell={user.sell && !hasItems && !attemptFailed && !busy}
+          onConvert={loadQuote} />}
         {page === 'Ventas' ? <section className="panel"><h2>Ventas recientes</h2>
           {sales.length ? <div className="table-wrap"><table>
             <thead><tr><th>Venta</th><th>Fecha</th><th className="number">Total</th><th aria-label="Acciones" /></tr></thead>
@@ -320,7 +341,7 @@ function App() {
             </tr>)}</tbody>
           </table></div>
             : <p className="empty">Todavía no hay ventas registradas.</p>}
-        </section> : <div className={page === 'Caja' ? 'register' : undefined}>
+        </section> : (page === 'Caja' || page === 'Inventario') && <div className={page === 'Caja' ? 'register' : undefined}>
           <section className="panel catalog">
             <h2>{page === 'Caja' ? 'Productos' : 'Inventario disponible'}</h2>
             <input aria-label="Buscar productos" placeholder="Busca por nombre, SKU o código de barras" value={query} onChange={(event) => setQuery(event.target.value)} onKeyDown={scan} />
@@ -330,13 +351,20 @@ function App() {
                 <td><strong>{product.name}</strong><small>{product.sku}</small></td>
                 <td className="number">{product.stock}</td>
                 <td className="number">{currency.format(Number(product.price))}</td>
-                {page === 'Caja' && <td><button aria-label={'Agregar ' + product.name} disabled={!shift || !product.stock || busy || attemptFailed} onClick={() => changeQuantity(product, 1)}>Agregar</button></td>}
+                {page === 'Caja' && <td><button aria-label={'Agregar ' + product.name} disabled={!shift || !product.stock || busy || attemptFailed || Boolean(checkoutQuote)} onClick={() => changeQuantity(product, 1)}>Agregar</button></td>}
               </tr>)}</tbody>
             </table></div> : <p className="empty">{query ? 'No encontramos productos con esa búsqueda.' : 'Todavía no hay productos en el catálogo.'}</p>}
           </section>
           {page === 'Caja' && <section className="panel cart">
             <h2>Venta actual</h2>
-            {!cart.length && <p className="empty">{shift ? 'Agrega un producto para comenzar.' : 'Abre un turno para agregar productos.'}</p>}
+            {!hasItems && <p className="empty">{shift ? 'Agrega un producto para comenzar.' : 'Abre un turno para agregar productos.'}</p>}
+            {checkoutQuote ? <div className="quote-in-cart">
+              <strong>Cotización #{checkoutQuote.id} · {checkoutQuote.customer_name}</strong>
+              {checkoutQuote.lines.map((line, index) => <p key={index}>{line.quantity} × {line.name}</p>)}
+              <button disabled={busy || attemptFailed} onClick={clearQuote}>Retirar cotización</button>
+            </div> : user.view_customers && hasItems && <fieldset disabled={busy || attemptFailed}>
+              <CustomerPicker customer={saleCustomer} onSelect={setSaleCustomer} optional />
+            </fieldset>}
             {cart.map(({ product, quantity }) => <div className="cart-item" key={product.id}>
               <strong>{product.name}</strong><div className="stepper">
                 <button disabled={busy || attemptFailed} aria-label={'Quitar una unidad de ' + product.name} onClick={() => changeQuantity(product, -1)}>−</button>
@@ -344,11 +372,11 @@ function App() {
                 <button disabled={quantity >= product.stock || busy || attemptFailed} aria-label={'Agregar una unidad de ' + product.name} onClick={() => changeQuantity(product, 1)}>+</button>
               </div>
             </div>)}
-            <dl><div><dt>Subtotal</dt><dd>{currency.format(subtotal / 100)}</dd></div>
-              <div><dt>ITBIS</dt><dd>{currency.format(taxes / 100)}</dd></div>
+            <dl><div><dt>Subtotal</dt><dd>{formatAmount(checkoutQuote?.subtotal ?? String(subtotal / 100))}</dd></div>
+              <div><dt>ITBIS</dt><dd>{formatAmount(checkoutQuote?.tax ?? String(taxes / 100))}</dd></div>
               <div className="total"><dt>Total</dt><dd>{currency.format(total)}</dd></div>
             </dl>
-            {cart.length > 0 && <form onSubmit={(event) => { event.preventDefault(); registerSale() }}>
+            {hasItems && <form onSubmit={(event) => { event.preventDefault(); registerSale() }}>
               <fieldset disabled={busy || attemptFailed}>
                 <legend>Medios de pago</legend>
                 {payments.map((payment, index) => <div className="payment" key={index}>
@@ -362,12 +390,14 @@ function App() {
                 <button type="button" disabled={payments.length >= 8} onClick={() => setPayments((current) => [...current, { method: 'cash', amount: '', reference: '' }])}>Agregar otro pago</button>
               </fieldset>
               <button className="primary charge" disabled={busy || !shift}>{attemptFailed ? 'Reintentar el mismo cobro' : 'Registrar cobro'}</button>
-              {attemptFailed && <button type="button" disabled={busy} onClick={() => { setAttemptFailed(false); setCheckout(undefined); setCart([]); setPayments([{ method: 'cash', amount: '', reference: '' }]); navigate('Ventas') }}>Revisar ventas antes de iniciar otro cobro</button>}
+              {attemptFailed && <button type="button" disabled={busy} onClick={() => { setAttemptFailed(false); setCart([]); setSaleCustomer(null); clearQuote(); navigate('Ventas') }}>Revisar ventas antes de iniciar otro cobro</button>}
             </form>}
           </section>}
         </div>}
         {receipt && <section className="panel receipt">
           <h2 ref={receiptHeading} tabIndex={-1}>Ticket interno #{receipt.id}</h2><p>{date.format(new Date(receipt.created_at))}</p>
+          {receipt.customer_name && <p>{receipt.customer_name}</p>}
+          {receipt.quote_id && <p>Cotización #{receipt.quote_id}</p>}
           {receipt.lines.map((line, index) => <p key={index}>{line.quantity} × {line.name} · {currency.format(Number(line.unit_price))}</p>)}
           <p>Subtotal {formatAmount(receipt.subtotal)} · ITBIS {formatAmount(receipt.tax)}</p>
           <strong>Total {formatAmount(receipt.total)}</strong>

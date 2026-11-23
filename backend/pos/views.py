@@ -1,5 +1,7 @@
 import hashlib
 import json
+import re
+from datetime import date
 from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 from functools import wraps
 from uuid import UUID
@@ -7,14 +9,15 @@ from uuid import UUID
 from django.contrib.auth import authenticate, login, logout
 from django.contrib.auth.models import User
 from django.core.cache import cache
-from django.core.exceptions import RequestDataTooBig
+from django.core.exceptions import RequestDataTooBig, ValidationError
+from django.core.validators import validate_email
 from django.db import IntegrityError, transaction
-from django.db.models import Count, Sum
+from django.db.models import Count, F, Q, Sum
 from django.http import JsonResponse
 from django.middleware.csrf import get_token
 from django.utils import timezone
 
-from .models import Payment, Product, Sale, SaleLine, Shift
+from .models import Customer, Payment, Product, Quote, QuoteLine, Sale, SaleLine, Shift
 
 CENT = Decimal("0.01")
 ZERO = Decimal("0.00")
@@ -80,6 +83,11 @@ def user_data(user):
         "manage_inventory": user.has_perm("pos.add_product"),
         "sell": user.has_perm("pos.add_sale"),
         "view_sales": user.has_perm("pos.view_sale"),
+        "view_customers": user.has_perm("pos.view_customer"),
+        "add_customer": user.has_perm("pos.add_customer"),
+        "change_customer": user.has_perm("pos.change_customer"),
+        "view_quotes": user.has_perm("pos.view_quote"),
+        "add_quote": user.has_perm("pos.add_quote"),
     }
 
 
@@ -215,6 +223,7 @@ def sale_data(sale):
     return {
         "id": sale.id, "created_at": sale.created_at, "total": sale.total,
         "subtotal": sale.subtotal, "tax": sale.tax,
+        "customer_name": sale.customer_name, "quote_id": sale.quote_id,
         "lines": list(sale.lines.order_by("id").values("name", "unit_price", "quantity", "tax")),
         "payments": list(sale.payments.order_by("id").values(
             "method", "amount", "reference", "pending",
@@ -241,11 +250,11 @@ def sale_detail(request, sale_id):
     return JsonResponse({"sale": sale_data(sale)})
 
 
-def checkout_data(data):
-    if not isinstance(data["items"], list) or not 1 <= len(data["items"]) <= 100:
+def item_quantities(items):
+    if not isinstance(items, list) or not 1 <= len(items) <= 100:
         raise ValueError("Carrito inválido")
     quantities = {}
-    for row in data["items"]:
+    for row in items:
         if not isinstance(row, dict):
             raise ValueError("Producto inválido")
         product_id, quantity = row["product"], row["quantity"]
@@ -254,10 +263,14 @@ def checkout_data(data):
         if type(quantity) is not int or not 1 <= quantity <= 10000 or product_id in quantities:
             raise ValueError("Cantidad inválida")
         quantities[product_id] = quantity
-    if not isinstance(data["payments"], list) or not 1 <= len(data["payments"]) <= 8:
+    return quantities
+
+
+def checkout_payments(entries):
+    if not isinstance(entries, list) or not 1 <= len(entries) <= 8:
         raise ValueError("Pagos inválidos")
     payments = []
-    for row in data["payments"]:
+    for row in entries:
         if not isinstance(row, dict):
             raise ValueError("Pago inválido")
         method = Payment.Method(row["method"])
@@ -266,7 +279,148 @@ def checkout_data(data):
         if amount <= ZERO or (method != Payment.Method.CASH and not reference):
             raise ValueError("Pago inválido")
         payments.append((method, amount, reference))
-    return quantities, payments
+    return payments
+
+
+def object_id(value):
+    if type(value) is not int or not 1 <= value <= 2**63 - 1:
+        raise ValueError("Identificador inválido")
+    return value
+
+
+def product_amount(price, tax_rate, quantity):
+    net = price * quantity
+    return net, (net * tax_rate / 100).quantize(CENT, rounding=ROUND_HALF_UP)
+
+
+CUSTOMER_FIELDS = ("id", "name", "document", "email", "phone")
+
+
+def save_customer(request, customer):
+    data = body(request)
+    name = string(data["name"], 140)
+    document = re.sub(r"[-\s]", "", string(data.get("document", ""), 24))
+    email = string(data.get("email", ""), 254)
+    phone = string(data.get("phone", ""), 32)
+    if not name or (document and not re.fullmatch(r"(?:[0-9]{9}|[0-9]{11})", document)):
+        return error("Escribe un nombre y revisa el RNC o la cédula.")
+    if email:
+        try:
+            validate_email(email)
+        except ValidationError:
+            return error("Revisa el correo electrónico.")
+    created = customer.pk is None
+    customer.name, customer.document = name, document or None
+    customer.email, customer.phone = email, phone
+    try:
+        with transaction.atomic():
+            customer.save()
+    except IntegrityError:
+        return error("Ya existe un cliente con ese documento.", 409)
+    return JsonResponse(
+        {"customer": {field: getattr(customer, field) for field in CUSTOMER_FIELDS}},
+        status=201 if created else 200,
+    )
+
+
+@endpoint("GET", "POST")
+def customers(request):
+    if request.method == "POST":
+        if not request.user.has_perm("pos.add_customer"):
+            return error("No tienes permiso para registrar clientes.", 403)
+        return save_customer(request, Customer())
+    if not request.user.has_perm("pos.view_customer"):
+        return error("No tienes permiso para consultar clientes.", 403)
+    search = string(request.GET.get("q", ""), 140)
+    rows = Customer.objects.all()
+    if search:
+        document = re.sub(r"[-\s]", "", search)
+        matches = Q(name__icontains=search) | Q(email__icontains=search)
+        if document and document.isascii() and document.isdigit():
+            matches |= Q(document__startswith=document)
+        rows = rows.filter(matches)
+    return JsonResponse({"customers": list(rows.values(*CUSTOMER_FIELDS)[:100])})
+
+
+@endpoint("POST")
+def customer_detail(request, customer_id):
+    if not request.user.has_perm("pos.change_customer"):
+        return error("No tienes permiso para modificar clientes.", 403)
+    customer = Customer.objects.filter(pk=customer_id).first()
+    if customer is None:
+        return error("No encontramos el cliente.", 404)
+    return save_customer(request, customer)
+
+
+def quote_rows():
+    return Quote.objects.annotate(sale_id=F("sale__id"))
+
+
+def quote_data(quote):
+    return {
+        "id": quote.id, "customer_name": quote.customer_name, "created_at": quote.created_at,
+        "expires_on": quote.expires_on, "sale_id": quote.sale_id,
+        "expired": quote.expires_on < timezone.localdate(), "subtotal": quote.subtotal,
+        "tax": quote.tax, "total": quote.total,
+        "lines": list(quote.lines.order_by("id").values("name", "unit_price", "quantity", "tax")),
+    }
+
+
+@endpoint("GET", "POST")
+def quotes(request):
+    if request.method == "GET":
+        if not request.user.has_perm("pos.view_quote"):
+            return error("No tienes permiso para consultar cotizaciones.", 403)
+        today = timezone.localdate()
+        rows = list(quote_rows().order_by("-id").values(
+            "id", "customer_name", "created_at", "expires_on", "total", "sale_id",
+        )[:100])
+        for row in rows:
+            row["expired"] = row["expires_on"] < today
+        return JsonResponse({"quotes": rows})
+    if not request.user.has_perms(("pos.add_quote", "pos.view_customer")):
+        return error("No tienes permiso para crear cotizaciones.", 403)
+    data = body(request)
+    customer = Customer.objects.filter(pk=object_id(data["customer_id"])).first()
+    if customer is None:
+        return error("No encontramos el cliente.", 404)
+    expires_on = date.fromisoformat(data["expires_on"])
+    if expires_on < timezone.localdate():
+        return error("La fecha de vencimiento no puede estar en el pasado.")
+    quantities = item_quantities(data["items"])
+    products = list(Product.objects.filter(id__in=quantities, active=True).order_by("id"))
+    if len(products) != len(quantities):
+        return error("Hay productos que ya no están disponibles.", 409)
+    lines, subtotal, tax = [], ZERO, ZERO
+    for product in products:
+        quantity = quantities[product.id]
+        net, line_tax = product_amount(product.price, product.tax_rate, quantity)
+        subtotal += net
+        tax += line_tax
+        lines.append(QuoteLine(
+            product=product, name=product.name, unit_price=product.price, quantity=quantity, tax=line_tax,
+        ))
+    total = money(subtotal + tax)
+    with transaction.atomic():
+        quote = Quote.objects.create(
+            customer=customer, customer_name=customer.name, created_by=request.user,
+            expires_on=expires_on, subtotal=subtotal, tax=tax, total=total,
+        )
+        for line in lines:
+            line.quote = quote
+        QuoteLine.objects.bulk_create(lines)
+    quote.sale_id = None
+    return JsonResponse({"quote": quote_data(quote)}, status=201)
+
+
+@endpoint("GET")
+def quote_detail(request, quote_id):
+    if not request.user.has_perm("pos.view_quote"):
+        return error("No tienes permiso para consultar cotizaciones.", 403)
+    quote = quote_rows().filter(pk=quote_id).first()
+    if quote is None:
+        return error("No encontramos la cotización.", 404)
+    return JsonResponse({"quote": quote_data(quote)})
 
 
 @endpoint("GET", "POST")
@@ -281,8 +435,20 @@ def sales(request):
         return error("No tienes permiso de caja.", 403)
     data = body(request)
     reference = UUID(str(data["reference"]))
-    quantities, payments = checkout_data(data)
-    signature = json.dumps([sorted(quantities.items()), payments], default=str)
+    quote_id = object_id(data["quote_id"]) if data.get("quote_id") is not None else None
+    customer_id = object_id(data["customer_id"]) if data.get("customer_id") is not None else None
+    if quote_id and (customer_id or "items" in data):
+        return error("La cotización ya contiene el cliente y los productos.")
+    if (quote_id and not request.user.has_perm("pos.view_quote")) or (
+        customer_id and not request.user.has_perm("pos.view_customer")
+    ):
+        return error("No tienes permiso para usar este registro.", 403)
+    quantities = {} if quote_id else item_quantities(data["items"])
+    payments = checkout_payments(data["payments"])
+    operation = [sorted(quantities.items()), payments]
+    if quote_id or customer_id:
+        operation.append({"quote": quote_id, "customer": customer_id})
+    signature = json.dumps(operation, default=str)
     fingerprint = hashlib.sha256(signature.encode()).hexdigest()
     with transaction.atomic():
         User.objects.select_for_update().get(pk=request.user.pk)
@@ -296,6 +462,22 @@ def sales(request):
         ).first()
         if current is None:
             return error("Abre un turno antes de cobrar.", 409)
+        quote_lines = {}
+        customer_name = ""
+        if quote_id:
+            quote = Quote.objects.select_for_update().filter(pk=quote_id).first()
+            if quote is None:
+                return error("No encontramos la cotización.", 404)
+            if quote.expires_on < timezone.localdate() or Sale.objects.filter(quote=quote).exists():
+                return error("La cotización está vencida o ya se convirtió en una venta.", 409)
+            quote_lines = {line.product_id: line for line in quote.lines.all()}
+            quantities = {product_id: line.quantity for product_id, line in quote_lines.items()}
+            customer_id, customer_name = quote.customer_id, quote.customer_name
+        elif customer_id:
+            customer = Customer.objects.filter(pk=customer_id).first()
+            if customer is None:
+                return error("No encontramos el cliente.", 404)
+            customer_name = customer.name
         available = list(Product.objects.select_for_update().filter(
             id__in=quantities, active=True,
         ).order_by("pk"))
@@ -306,12 +488,17 @@ def sales(request):
             quantity = quantities[product.id]
             if product.stock < quantity:
                 return error(f"Stock insuficiente para {product.name}.", 409)
-            net = product.price * quantity
-            line_tax = (net * product.tax_rate / 100).quantize(CENT, rounding=ROUND_HALF_UP)
+            quoted = quote_lines.get(product.id)
+            if quoted:
+                name, unit_price = quoted.name, quoted.unit_price
+                net, line_tax = unit_price * quantity, quoted.tax
+            else:
+                name, unit_price = product.name, product.price
+                net, line_tax = product_amount(unit_price, product.tax_rate, quantity)
             subtotal += net
             tax += line_tax
             lines.append(SaleLine(
-                product=product, name=product.name, quantity=quantity, unit_price=product.price,
+                product=product, name=name, quantity=quantity, unit_price=unit_price,
                 tax=line_tax,
             ))
             product.stock -= quantity
@@ -322,6 +509,7 @@ def sales(request):
             with transaction.atomic():
                 sale = Sale.objects.create(
                     shift=current, reference=reference, fingerprint=fingerprint,
+                    quote_id=quote_id, customer_id=customer_id, customer_name=customer_name,
                     subtotal=subtotal, tax=tax, total=total,
                 )
         except IntegrityError:

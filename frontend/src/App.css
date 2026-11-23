@@ -60,6 +60,18 @@ legend { padding: 0; margin-bottom: 6px; font-weight: 700; }
 .closing-totals dt { font-size: 13px; color: #4b605d; }
 .closing-totals dd { margin: 4px 0 0; font-weight: 650; font-variant-numeric: tabular-nums; }
 .shift-report caption { text-align: left; font-weight: 650; padding-top: 8px; }
+.section-actions, .document-actions { display: flex; align-items: end; flex-wrap: wrap; gap: 10px; }
+.section-actions { justify-content: space-between; margin-bottom: 12px; }
+.section-actions label { flex: 1 1 220px; max-width: 420px; }
+.customer-picker { display: grid; gap: 6px; margin-bottom: 8px; }
+.customer-picker > button { justify-self: start; }
+.customer-results { list-style: none; margin: 0; padding: 0; max-height: 215px; overflow: auto; }
+.customer-results button { width: 100%; text-align: left; margin-bottom: 3px; }
+.quote-line-form { display: grid; grid-template-columns: minmax(0, 360px) 100px auto; justify-content: start; align-items: end; gap: 10px; margin-bottom: 12px; }
+.quote-in-cart { margin-top: 12px; }
+.quote-in-cart p { margin-top: 6px; }
+.quote-in-cart button { margin-top: 8px; }
+.quote-document table { margin-top: 10px; }
 .login { min-height: 100vh; display: grid; grid-template-columns: minmax(200px, 34vw) minmax(0, 1fr); }
 .login-brand { color: #eef7f3; background: #113431; align-items: flex-start; padding: 40px; }
 .login-form { align-self: center; justify-self: center; width: min(calc(100% - 32px), 360px); display: grid; gap: 16px; padding: 28px 0; }
@@ -78,12 +90,15 @@ legend { padding: 0; margin-bottom: 6px; font-weight: 700; }
   .form-grid { grid-template-columns: 1fr 1fr; }
   .login-brand { padding: 20px; }
   .login-form { margin-inline: auto; }
+  .quote-line-form { grid-template-columns: minmax(0, 1fr) 86px; }
+  .quote-line-form button { justify-self: start; }
 }
 @media print {
   .shell { display: block; }
   .sidebar, .workspace:has(.receipt) > :not(.receipt),
-  .workspace:not(:has(.receipt)) > :not(.shift-report), .receipt-actions, .print-action { display: none; }
-  .workspace, .receipt, .shift-report { padding: 0; margin: 0; border: 0; }
+  .workspace:not(:has(.receipt)) > :not(.shift-report, .quote-document),
+  .receipt-actions, .print-action { display: none; }
+  .workspace, .receipt, .shift-report, .quote-document { padding: 0; margin: 0; border: 0; }
   .receipt { width: 54mm; font-size: 10pt; color: #000; }
-  .shift-report { color: #000; }
+  .shift-report, .quote-document { color: #000; }
 }
