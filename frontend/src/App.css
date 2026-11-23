@@ -51,6 +51,14 @@ legend { padding: 0; margin-bottom: 6px; font-weight: 700; }
 .payment { display: grid; grid-template-columns: 1fr 1fr; gap: 7px; margin-bottom: 8px; }
 .payment label:nth-child(3) { grid-column: 1 / -1; }
 .cash-change { grid-column: 1 / -1; color: #174039; }
+.sale-returns > p, .sale-returns form { margin-top: 12px; }
+.sale-returns caption { text-align: left; font-weight: 650; margin-top: 18px; }
+.sale-returns fieldset > label { margin-top: 14px; max-width: 490px; }
+.check-input { min-height: 18px; width: 18px; accent-color: #12594e; }
+.return-total { margin-top: 14px; }
+.sale-returns h3 { font-size: 15px; margin: 12px 0 8px; }
+.refund-method { display: grid; grid-template-columns: minmax(130px, 1fr) minmax(100px, 145px) minmax(135px, 230px); align-items: end; gap: 12px; margin-bottom: 10px; }
+.refund-method small { display: block; }
 .charge { width: 100%; margin-bottom: 6px; }
 .form-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; margin: 16px 0; }
 .alert, .notice { padding: 10px 12px; margin: 0 0 14px; border-radius: 7px; }
@@ -121,13 +129,16 @@ legend { padding: 0; margin-bottom: 6px; font-weight: 700; }
   .quote-line-form button { justify-self: start; }
   .purchase-line-form { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .purchase-line-form label:first-child { grid-column: 1 / -1; }
+  .refund-method { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .refund-method p { grid-column: 1 / -1; }
 }
 @media print {
   .shell { display: block; }
-  .sidebar, .workspace:has(.receipt) > :not(.receipt),
-  .workspace:not(:has(.receipt)) > :not(.shift-report, .quote-document, .sales-report),
+  .sidebar, .workspace:has(.return-document) > :not(.return-document),
+  .workspace:has(.receipt):not(:has(.return-document)) > :not(.receipt),
+  .workspace:not(:has(.receipt, .return-document)) > :not(.shift-report, .quote-document, .sales-report),
   .receipt-actions, .print-action { display: none; }
-  .workspace, .receipt, .shift-report, .quote-document, .sales-report { padding: 0; margin: 0; border: 0; }
-  .receipt { width: 54mm; font-size: 10pt; color: #000; }
+  .workspace, .receipt, .return-document, .shift-report, .quote-document, .sales-report { padding: 0; margin: 0; border: 0; }
+  .receipt, .return-document { width: 54mm; font-size: 10pt; color: #000; }
   .shift-report, .quote-document, .sales-report { color: #000; }
 }

@@ -8,7 +8,7 @@ const dateTime = new Intl.DateTimeFormat('es-DO', {
   dateStyle: 'medium', timeStyle: 'short', timeZone: 'America/Santo_Domingo',
 })
 const states = { open: 'Pendiente', partial: 'Parcial', received: 'Recibida' }
-const kinds = { opening: 'Saldo inicial', sale: 'Venta', receipt: 'Recepción de compra', adjustment: 'Ajuste por conteo' }
+const kinds = { opening: 'Saldo inicial', sale: 'Venta', receipt: 'Recepción de compra', adjustment: 'Ajuste por conteo', return: 'Devolución' }
 
 type ProductOption = { id: number; name: string; sku: string }
 type OrderSummary = {
@@ -28,6 +28,7 @@ type ReceiptPayload = {
 type Movement = {
   id: number; created_at: string; kind: keyof typeof kinds; delta: number; balance: number
   sale_id: number | null; receipt_id: number | null; order_id: number | null; stock_count_id: number | null
+  return_id: number | null
   actor__username: string | null
 }
 type History = StockSnapshot & { movements: Movement[] }
@@ -258,7 +259,7 @@ export function StockMovements({ product, onClose, csrf, viewCounts, canRecord, 
         <tbody>{data.movements.map((row) => <tr key={row.id}>
           <td>{formatDate(row.created_at)}</td><td>{kinds[row.kind]}</td>
           <td>{row.sale_id ? 'Venta #' + row.sale_id : row.order_id ? 'Orden #' + row.order_id + ' · Recepción #' + row.receipt_id :
-            row.stock_count_id ? 'Conteo #' + row.stock_count_id : '—'}</td>
+            row.stock_count_id ? 'Conteo #' + row.stock_count_id : row.return_id ? 'Devolución #' + row.return_id : '—'}</td>
           <td>{row.actor__username ?? '—'}</td><td className="number">{row.delta > 0 ? '+' : ''}{row.delta}</td>
           <td className="number">{row.balance}</td>
         </tr>)}</tbody>

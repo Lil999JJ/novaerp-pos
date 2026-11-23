@@ -20,11 +20,12 @@ type BankPayment = {
 type Range = { start: string; end: string }
 type Totals = {
   count: number; subtotal: string; tax: string; total: string; confirmed: string; pending: string
+  refunded: string; refunded_tax: string; net_sales: string; return_count: number
 }
 type Report = Range & {
   days: (Totals & { date: string })[]
   totals: Totals
-  methods: { method: keyof typeof methods; confirmed: string; pending: string }[]
+  methods: { method: keyof typeof methods; confirmed: string; pending: string; refunded: string }[]
 }
 
 export function ReconciliationPage({ csrf, canConfirm }: { csrf?: string; canConfirm: boolean }) {
@@ -186,28 +187,35 @@ export function SalesReportPage() {
         <dl className="closing-totals">
           <div><dt>Ventas registradas</dt><dd>{report.totals.count}</dd></div>
           <div><dt>Total vendido</dt><dd>{formatAmount(report.totals.total)}</dd></div>
+          <div><dt>Importe devuelto</dt><dd>{formatAmount(report.totals.refunded)}</dd></div>
+          <div><dt>Ventas netas</dt><dd>{formatAmount(report.totals.net_sales)}</dd></div>
           <div><dt>ITBIS</dt><dd>{formatAmount(report.totals.tax)}</dd></div>
+          <div><dt>ITBIS devuelto</dt><dd>{formatAmount(report.totals.refunded_tax)}</dd></div>
           <div><dt>Pagos confirmados</dt><dd>{formatAmount(report.totals.confirmed)}</dd></div>
           <div><dt>Pagos pendientes</dt><dd>{formatAmount(report.totals.pending)}</dd></div>
         </dl>
         {report.days.length > 0 ? <div className="table-wrap"><table>
-          <thead><tr><th>Fecha de venta</th><th className="number">Ventas</th><th className="number">Subtotal</th>
+          <thead><tr><th>Fecha</th><th className="number">Ventas</th><th className="number">Subtotal</th>
             <th className="number">ITBIS</th><th className="number">Total</th>
-            <th className="number">Confirmado</th><th className="number">Pendiente</th></tr></thead>
+            <th className="number">Confirmado</th><th className="number">Pendiente</th>
+            <th className="number">Devuelto</th><th className="number">Ventas netas</th></tr></thead>
           <tbody>{report.days.map((day) => <tr key={day.date}>
             <td>{formatDay(day.date)}</td><td className="number">{day.count}</td>
             <td className="number">{formatAmount(day.subtotal)}</td><td className="number">{formatAmount(day.tax)}</td>
             <td className="number">{formatAmount(day.total)}</td><td className="number">{formatAmount(day.confirmed)}</td>
             <td className="number">{formatAmount(day.pending)}</td>
+            <td className="number">{formatAmount(day.refunded)}</td>
+            <td className="number">{formatAmount(day.net_sales)}</td>
           </tr>)}</tbody>
-        </table></div> : <p className="empty">No hay ventas en el período seleccionado.</p>}
+        </table></div> : <p className="empty">No hay ventas ni devoluciones en el período seleccionado.</p>}
         <div className="table-wrap"><table className="payment-breakdown">
           <caption>Totales por medio de pago</caption>
-          <thead><tr><th>Método</th><th className="number">Confirmado</th><th className="number">Pendiente</th></tr></thead>
+          <thead><tr><th>Método</th><th className="number">Confirmado</th><th className="number">Pendiente</th><th className="number">Reembolsado</th></tr></thead>
           <tbody>{report.methods.map((row) => <tr key={row.method}>
             <td>{methods[row.method]}</td>
             <td className="number">{formatAmount(row.confirmed)}</td>
             <td className="number">{formatAmount(row.pending)}</td>
+            <td className="number">{formatAmount(row.refunded)}</td>
           </tr>)}</tbody>
         </table></div>
       </section> : !error && <p className="empty">Cargando reporte…</p>}

@@ -1,0 +1,224 @@
+import { useEffect, useRef, useState, type FormEvent } from 'react'
+import { api, ApiError, message } from './api'
+
+const methods = { cash: 'Efectivo', card: 'Tarjeta', deposit: 'Depósito', transfer: 'Transferencia' }
+const amount = new Intl.NumberFormat('es-DO', { style: 'currency', currency: 'DOP' })
+const date = new Intl.DateTimeFormat('es-DO', {
+  dateStyle: 'short', timeStyle: 'short', timeZone: 'America/Santo_Domingo',
+})
+type Item = { id: number; name: string; quantity: number; returned: number; unit_price: string; tax: string }
+type Availability = {
+  items: Item[]
+  payments: { id: number; method: keyof typeof methods; pending: boolean; original_reference: string; remaining: string }[]
+  history: { id: number; reason: string; total: string; created_at: string; operator: string; shift_id: number }[]
+}
+type SelectedLine = { quantity: number; restock: boolean }
+type Allocation = { amount: string; reference: string }
+type Submission = {
+  reference: string; reason: string
+  items: { line_id: number; quantity: number; restock: boolean }[]
+  payments: { payment_id: number; amount: string; reference: string }[]
+}
+type ReturnDocument = Availability['history'][number] & {
+  sale_id: number; customer_name: string; subtotal: string; tax: string
+  lines: { name: string; quantity: number; unit_price: string; restock: boolean }[]
+  payments: { amount: string; reference: string; method: keyof typeof methods }[]
+}
+
+const cents = (value: string) => Math.round(Number(value) * 100)
+const money = (value: number) => amount.format(value / 100)
+
+function returnTotal(line: Item, quantity: number) {
+  const tax = BigInt(cents(line.tax))
+  const size = BigInt(line.quantity)
+  const roundedShare = (n: number) => (tax * BigInt(n) * 2n + size) / (size * 2n)
+  return cents(line.unit_price) * quantity + Number(
+    roundedShare(line.returned + quantity) - roundedShare(line.returned),
+  )
+}
+
+export function SaleReturns({ saleId, canReturn, hasShift, csrf, onSaved }: {
+  saleId: number; canReturn: boolean; hasShift: boolean; csrf?: string; onSaved: () => Promise<void>
+}) {
+  const [data, setData] = useState<Availability>()
+  const [lines, setLines] = useState<Record<number, SelectedLine>>({})
+  const [allocations, setAllocations] = useState<Record<number, Allocation>>({})
+  const [reason, setReason] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [notice, setNotice] = useState('')
+  const [error, setError] = useState('')
+  const [retry, setRetry] = useState<Submission>()
+  const [document, setDocument] = useState<ReturnDocument>()
+  const title = useRef<HTMLHeadingElement>(null)
+  const documentTitle = useRef<HTMLHeadingElement>(null)
+  const path = 'sales/' + saleId + '/returns/'
+  const eligible = data?.payments.filter((payment) => cents(payment.remaining) > 0) ?? []
+  const pending = data?.payments.some((payment) => payment.pending)
+  const total = data?.items.reduce((sum, item) => sum + returnTotal(item, lines[item.id]?.quantity ?? 0), 0) ?? 0
+  const allocated = eligible.reduce((sum, payment) => sum + cents(allocations[payment.id]?.amount ?? ''), 0)
+  const hasRemainingItems = data?.items.some((item) => item.quantity > item.returned)
+
+  useEffect(() => {
+    let active = true
+    title.current?.focus()
+    void api<Availability>(path).then((result) => { if (active) setData(result) })
+      .catch((failure) => { if (active) setError(message(failure)) })
+    return () => { active = false }
+  }, [path])
+  useEffect(() => {
+    if (document) documentTitle.current?.focus()
+  }, [document])
+
+  function openDocument(id: number) {
+    setBusy(true)
+    setError('')
+    void api<ReturnDocument>(path + id + '/').then(setDocument)
+      .catch((failure) => setError(message(failure))).finally(() => setBusy(false))
+  }
+
+  function updateLine(id: number, values: Partial<SelectedLine>) {
+    setLines((current) => ({
+      ...current, [id]: { ...(current[id] ?? { quantity: 0, restock: false }), ...values },
+    }))
+  }
+
+  function updateAllocation(id: number, values: Partial<Allocation>) {
+    setAllocations((current) => ({
+      ...current, [id]: { ...(current[id] ?? { amount: '', reference: '' }), ...values },
+    }))
+  }
+
+  function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    const payload = retry ?? {
+      reference: crypto.randomUUID(), reason,
+      items: Object.entries(lines).filter(([, line]) => line.quantity > 0)
+        .map(([id, line]) => ({ line_id: Number(id), ...line })),
+      payments: eligible.filter(({ id }) => cents(allocations[id]?.amount ?? '') > 0)
+        .map(({ id }) => ({ payment_id: id, ...allocations[id] })),
+    }
+    setBusy(true)
+    setError('')
+    setNotice('')
+    void (async () => {
+      let saved: { id: number }
+      try {
+        saved = await api<{ id: number }>(path, csrf, payload)
+      } catch (failure) {
+        if (!(failure instanceof ApiError) || failure.status >= 500 || (retry && failure.status < 404)) {
+          setRetry(payload)
+        } else {
+          setRetry(undefined)
+          if (failure.status === 409) {
+            setData(await api<Availability>(path).catch(() => data))
+            setLines({})
+            setAllocations({})
+          }
+        }
+        throw failure
+      }
+      setRetry(undefined)
+      setLines({})
+      setAllocations({})
+      setReason('')
+      setNotice('Devolución #' + saved.id + ' registrada.')
+      const [availability] = await Promise.all([api<Availability>(path), onSaved()])
+      setData(availability)
+    })().catch((failure) => setError(message(failure))).finally(() => setBusy(false))
+  }
+
+  return (
+    <>
+    <section className="panel sale-returns" aria-labelledby="return-title">
+      <h2 ref={title} id="return-title" tabIndex={-1}>Devoluciones de la venta #{saleId}</h2>
+      {error && <p className="alert" role="alert">{error}</p>}
+      {notice && <p className="notice" role="status">{notice}</p>}
+      {data && canReturn && hasRemainingItems && (
+        <>
+          {!hasShift && <p>Abre un turno desde Caja para registrar una devolución.</p>}
+          {pending && <p>Para devolver un importe pagado por depósito o transferencia pendiente, primero verifica el abono en Conciliación.</p>}
+          {hasShift && eligible.length > 0 && <form onSubmit={submit}>
+            <fieldset disabled={busy || Boolean(retry)}>
+              <div className="table-wrap"><table>
+                <thead><tr><th>Producto</th><th className="number">Disponible para devolver</th>
+                  <th>Devolver ahora</th><th>Reponer stock</th></tr></thead>
+                <tbody>{data.items.filter((item) => item.quantity > item.returned).map((item) => {
+                  const line = lines[item.id]
+                  return <tr key={item.id}>
+                    <td>{item.name}</td><td className="number">{item.quantity - item.returned}</td>
+                    <td><input className="receive-quantity" type="number" min="0" step="1" max={item.quantity - item.returned}
+                      aria-label={'Unidades a devolver de ' + item.name} value={line?.quantity ?? 0}
+                      onChange={(event) => {
+                        const quantity = Number(event.target.value)
+                        if (Number.isSafeInteger(quantity) && quantity >= 0 && quantity <= item.quantity - item.returned) {
+                          updateLine(item.id, { quantity })
+                        }
+                      }} /></td>
+                    <td><input className="check-input" type="checkbox" aria-label={'Reponer ' + item.name}
+                      disabled={!line?.quantity} checked={line?.restock ?? false}
+                      onChange={(event) => updateLine(item.id, { restock: event.target.checked })} /></td>
+                  </tr>
+                })}</tbody>
+              </table></div>
+              <label>Motivo<input required maxLength={240} value={reason} onChange={(event) => setReason(event.target.value)} /></label>
+              <p className="return-total">Total a devolver <strong>{money(total)}</strong></p>
+              <h3>Registrar reembolso</h3>
+              {eligible.map((payment) => {
+                const value = allocations[payment.id]
+                return <div className="refund-method" key={payment.id}>
+                  <p>{methods[payment.method]}{payment.original_reference && ' · ' + payment.original_reference}
+                    <small>Disponible {money(cents(payment.remaining))}</small></p>
+                  <label>Importe<input type="number" min="0" step="0.01" max={payment.remaining}
+                    aria-label={'Importe de reembolso del pago ' + payment.id}
+                    value={value?.amount ?? ''} onChange={(event) => updateAllocation(payment.id, { amount: event.target.value })} /></label>
+                  {payment.method !== 'cash' && <label>Referencia externa<input maxLength={80}
+                    required={cents(value?.amount ?? '') > 0} value={value?.reference ?? ''}
+                    onChange={(event) => updateAllocation(payment.id, { reference: event.target.value })} /></label>}
+                </div>
+              })}
+              <p>Importe asignado <strong>{money(allocated)}</strong></p>
+            </fieldset>
+            <button className="primary" disabled={busy || !hasShift || (!retry && (total <= 0 || total !== allocated))}>
+              {retry ? 'Reintentar la misma devolución' : 'Registrar devolución'}
+            </button>
+          </form>}
+        </>
+      )}
+      {data?.history.length ? <div className="table-wrap">
+        <table>
+          <caption>Devoluciones recientes</caption>
+          <thead><tr><th>Devolución</th><th>Fecha</th><th>Autorizada por</th><th>Motivo</th>
+            <th className="number">Importe</th><th aria-label="Acciones" /></tr></thead>
+          <tbody>{data.history.map((row) => <tr key={row.id}>
+            <td>#{row.id}<small>Turno #{row.shift_id}</small></td><td>{date.format(new Date(row.created_at))}</td>
+            <td>{row.operator}</td><td>{row.reason}</td><td className="number">{money(cents(row.total))}</td>
+            <td><button type="button" disabled={busy} aria-label={'Ver comprobante de devolución ' + row.id}
+              onClick={() => openDocument(row.id)}>Ver comprobante</button></td>
+          </tr>)}</tbody>
+        </table>
+      </div> : !error && <p className="empty">{data ? 'Todavía no hay devoluciones.' : 'Cargando devoluciones…'}</p>}
+    </section>
+    {document && <section className="panel return-document">
+      <h2 ref={documentTitle} tabIndex={-1}>Devolución interna #{document.id}</h2>
+      <p>Venta #{document.sale_id} · Turno #{document.shift_id}</p>
+      <p>{date.format(new Date(document.created_at))} · {document.operator}</p>
+      {document.customer_name && <p>{document.customer_name}</p>}
+      <p>Motivo: {document.reason}</p>
+      <ul className="ticket-payments">{document.lines.map((line, index) => (
+        <li key={index}>{line.quantity} × {line.name} · {money(cents(line.unit_price))}
+          <small>{line.restock ? 'Repuesto en inventario' : 'Sin reposición'}</small></li>
+      ))}</ul>
+      <p>Subtotal {money(cents(document.subtotal))} · ITBIS devuelto {money(cents(document.tax))}</p>
+      <strong>Total devuelto {money(cents(document.total))}</strong>
+      <ul className="ticket-payments">{document.payments.map((payment, index) => (
+        <li key={index}>{methods[payment.method]} · {money(cents(payment.amount))}
+          {payment.reference && <small>Referencia {payment.reference}</small>}</li>
+      ))}</ul>
+      <div className="receipt-actions">
+        <button type="button" onClick={() => window.print()}>Imprimir devolución</button>
+        <button type="button" onClick={() => setDocument(undefined)}>Cerrar comprobante</button>
+      </div>
+    </section>}
+    </>
+  )
+}

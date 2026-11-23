@@ -136,6 +136,49 @@ class PaymentReconciliation(models.Model):
         ]
 
 
+class SaleReturn(models.Model):
+    sale = models.ForeignKey(Sale, related_name="returns", on_delete=models.PROTECT)
+    shift = models.ForeignKey(Shift, on_delete=models.PROTECT)
+    created_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT)
+    created_at = models.DateTimeField(auto_now_add=True, db_index=True)
+    reference = models.UUIDField(unique=True, editable=False)
+    fingerprint = models.CharField(max_length=64, editable=False)
+    reason = models.CharField(max_length=240)
+    subtotal = models.DecimalField(max_digits=12, decimal_places=2)
+    tax = models.DecimalField(max_digits=12, decimal_places=2)
+    total = models.DecimalField(max_digits=12, decimal_places=2)
+
+
+class ReturnLine(models.Model):
+    sale_return = models.ForeignKey(SaleReturn, related_name="lines", on_delete=models.PROTECT)
+    original = models.ForeignKey(SaleLine, on_delete=models.PROTECT)
+    quantity = models.PositiveIntegerField()
+    tax = models.DecimalField(max_digits=12, decimal_places=2)
+    restock = models.BooleanField()
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(fields=["sale_return", "original"], name="unique_return_line"),
+            models.CheckConstraint(condition=Q(quantity__gt=0), name="positive_return_quantity"),
+        ]
+
+
+class ReturnPayment(models.Model):
+    sale_return = models.ForeignKey(SaleReturn, related_name="payments", on_delete=models.PROTECT)
+    original = models.ForeignKey(Payment, on_delete=models.PROTECT)
+    amount = models.DecimalField(max_digits=12, decimal_places=2)
+    reference = models.CharField(max_length=80, blank=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(fields=["sale_return", "original"], name="unique_return_payment"),
+            models.UniqueConstraint(
+                fields=["original", "reference"], condition=~Q(reference=""), name="unique_refund_reference",
+            ),
+            models.CheckConstraint(condition=Q(amount__gt=0), name="positive_return_amount"),
+        ]
+
+
 class Supplier(models.Model):
     name = models.CharField(max_length=140)
     document = models.CharField(max_length=11, unique=True, null=True, blank=True)
@@ -237,6 +280,7 @@ class StockMovement(models.Model):
         SALE = "sale", "Venta"
         RECEIPT = "receipt", "Recepción de compra"
         ADJUSTMENT = "adjustment", "Ajuste por conteo"
+        RETURN = "return", "Devolución"
 
     product = models.ForeignKey(Product, on_delete=models.PROTECT)
     actor = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, null=True)
@@ -247,16 +291,21 @@ class StockMovement(models.Model):
     sale = models.ForeignKey(Sale, on_delete=models.PROTECT, null=True)
     receipt = models.ForeignKey(PurchaseReceipt, on_delete=models.PROTECT, null=True)
     stock_count = models.OneToOneField(StockCount, on_delete=models.PROTECT, null=True)
+    return_line = models.OneToOneField(ReturnLine, on_delete=models.PROTECT, null=True)
 
     class Meta:
         indexes = [models.Index(fields=["product", "-id"], name="stock_product_recent")]
         constraints = [
             models.CheckConstraint(
                 condition=(
-                    Q(kind="opening", delta__gt=0, sale__isnull=True, receipt__isnull=True, stock_count__isnull=True)
-                    | Q(kind="sale", delta__lt=0, sale__isnull=False, receipt__isnull=True, stock_count__isnull=True)
-                    | Q(kind="receipt", delta__gt=0, sale__isnull=True, receipt__isnull=False, stock_count__isnull=True)
-                    | (Q(kind="adjustment", sale__isnull=True, receipt__isnull=True, stock_count__isnull=False) & ~Q(delta=0))
+                    (Q(return_line__isnull=True) & (
+                        Q(kind="opening", delta__gt=0, sale__isnull=True, receipt__isnull=True, stock_count__isnull=True)
+                        | Q(kind="sale", delta__lt=0, sale__isnull=False, receipt__isnull=True, stock_count__isnull=True)
+                        | Q(kind="receipt", delta__gt=0, sale__isnull=True, receipt__isnull=False, stock_count__isnull=True)
+                        | (Q(kind="adjustment", sale__isnull=True, receipt__isnull=True, stock_count__isnull=False) & ~Q(delta=0))
+                    ))
+                    | Q(kind="return", delta__gt=0, sale__isnull=True, receipt__isnull=True,
+                        stock_count__isnull=True, return_line__isnull=False)
                 ),
                 name="valid_stock_movement",
             ),

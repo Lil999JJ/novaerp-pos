@@ -5,6 +5,7 @@ import { PurchasesPage, StockMovements } from './Purchases'
 import { ReconciliationPage, SalesReportPage } from './Finance'
 import { BarcodeScanner } from './BarcodeScanner'
 import { findScannedProduct } from './barcode'
+import { SaleReturns } from './SaleReturns'
 import './App.css'
 
 type User = {
@@ -15,6 +16,7 @@ type User = {
   view_purchases: boolean; add_purchase: boolean; receive_purchase: boolean; view_movements: boolean
   view_reconciliation: boolean; confirm_payment: boolean
   view_stock_counts: boolean; add_stock_count: boolean; review_stock_count: boolean
+  return_sales: boolean
 }
 type Session = { user: User | null; csrf: string }
 type Product = { id: number; sku: string; name: string; barcode: string | null; price: string; tax_rate: string; stock: number }
@@ -22,7 +24,8 @@ type Shift = {
   id: number; opened_at: string; closed_at: string | null
   opening_cash: string; expected_cash: string; counted_cash: string | null; difference: string | null
   sale_count: number; sales_total: string
-  payment_totals: { method: Payment['method']; confirmed: string; pending: string }[]
+  refunded_total: string; refunded_cash: string
+  payment_totals: { method: Payment['method']; confirmed: string; pending: string; refunded: string }[]
 }
 type ShiftStatus = { shift: Shift | null; last_closed: Shift | null }
 type CartLine = { product: Product; quantity: number }
@@ -63,6 +66,7 @@ function App() {
   const [checkoutQuote, setCheckoutQuote] = useState<Quote | null>(null)
   const [attemptFailed, setAttemptFailed] = useState(false)
   const [receipt, setReceipt] = useState<Receipt>()
+  const [showReturns, setShowReturns] = useState(false)
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
   const [busy, setBusy] = useState(false)
@@ -247,8 +251,15 @@ function App() {
   function openReceipt(saleId: number) {
     void perform(async () => {
       const result = await api<{ sale: Receipt }>('sales/' + saleId)
+      setShowReturns(false)
       setReceipt(result.sale)
     })
+  }
+
+  async function refreshAfterReturn() {
+    const [current] = await Promise.all([api<ShiftStatus>('shift'), refreshProducts()])
+    setShift(current.shift)
+    setClosing(current.last_closed)
   }
 
   function loadQuote(quote: Quote) {
@@ -333,6 +344,8 @@ function App() {
             </header>
             <dl className="closing-totals">
               <div><dt>Ventas registradas</dt><dd>{closing.sale_count} · {formatAmount(closing.sales_total)}</dd></div>
+              <div><dt>Reembolsos del turno</dt><dd>{formatAmount(closing.refunded_total)}</dd></div>
+              <div><dt>Reembolsos en efectivo</dt><dd>{formatAmount(closing.refunded_cash)}</dd></div>
               <div><dt>Fondo inicial</dt><dd>{formatAmount(closing.opening_cash)}</dd></div>
               <div><dt>Efectivo esperado</dt><dd>{formatAmount(closing.expected_cash)}</dd></div>
               <div><dt>Efectivo contado</dt><dd>{formatAmount(closing.counted_cash ?? '0')}</dd></div>
@@ -341,12 +354,13 @@ function App() {
             <div className="table-wrap">
               <table>
                 <caption>Totales por medio de pago</caption>
-                <thead><tr><th>Método</th><th className="number">Confirmado</th><th className="number">Pendiente</th></tr></thead>
+                <thead><tr><th>Método</th><th className="number">Confirmado</th><th className="number">Pendiente</th><th className="number">Reembolsado</th></tr></thead>
                 <tbody>{closing.payment_totals.map((payment) => (
                   <tr key={payment.method}>
                     <td>{methods[payment.method]}</td>
                     <td className="number">{formatAmount(payment.confirmed)}</td>
                     <td className="number">{formatAmount(payment.pending)}</td>
+                    <td className="number">{formatAmount(payment.refunded)}</td>
                   </tr>
                 ))}</tbody>
               </table>
@@ -485,8 +499,16 @@ function App() {
               )}
             </li>
           ))}</ul>
-          <div className="receipt-actions"><button onClick={() => window.print()}>Imprimir ticket</button><button onClick={() => setReceipt(undefined)}>Cerrar ticket</button></div>
+          <div className="receipt-actions">
+            {(!showReturns || page !== 'Ventas') && <button onClick={() => window.print()}>Imprimir ticket</button>}
+            {page === 'Ventas' && <button onClick={() => setShowReturns(!showReturns)}>
+              {showReturns ? 'Ocultar devoluciones' : 'Devoluciones'}
+            </button>}
+            <button onClick={() => setReceipt(undefined)}>Cerrar ticket</button>
+          </div>
         </section>}
+        {page === 'Ventas' && receipt && showReturns && <SaleReturns key={receipt.id} saleId={receipt.id}
+          canReturn={user.return_sales} hasShift={Boolean(shift)} csrf={csrf} onSaved={refreshAfterReturn} />}
       </main>
     </div>
   )

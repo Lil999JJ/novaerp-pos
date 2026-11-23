@@ -8,7 +8,7 @@ from django.db.models.functions import TruncDate
 from django.http import HttpResponse, JsonResponse
 from django.utils import timezone
 
-from .models import Payment, PaymentReconciliation, Sale, Shift
+from .models import Payment, PaymentReconciliation, ReturnPayment, Sale, SaleReturn, Shift
 from .views import ZERO, body, endpoint, error, money, string
 
 
@@ -100,6 +100,12 @@ def report_rows(start, end):
     ).values("date", "kind", "pay_method", "pay_pending").annotate(
         entries=Count("id"), net=Sum("subtotal"), itbis=Sum("tax"), amount=Sum("total"),
     ).values_list(*columns)
+    returns = SaleReturn.objects.filter(created_at__gte=window[0], created_at__lt=window[1]).annotate(
+        date=TruncDate("created_at", tzinfo=local_zone),
+        kind=Value("return"), pay_method=Value(""), pay_pending=Value(False),
+    ).values("date", "kind", "pay_method", "pay_pending").annotate(
+        entries=Count("id"), net=Sum("subtotal"), itbis=Sum("tax"), amount=Sum("total"),
+    ).values_list(*columns)
     zero_money = Value(ZERO, output_field=DecimalField())
     payments = Payment.objects.filter(
         sale__created_at__gte=window[0], sale__created_at__lt=window[1],
@@ -109,21 +115,41 @@ def report_rows(start, end):
     ).values("date", "kind", "pay_method", "pay_pending").annotate(
         entries=Value(0), net=zero_money, itbis=zero_money, amount=Sum("amount"),
     ).values_list(*columns)
+    refunds = ReturnPayment.objects.filter(
+        sale_return__created_at__gte=window[0], sale_return__created_at__lt=window[1],
+    ).annotate(
+        date=TruncDate("sale_return__created_at", tzinfo=local_zone),
+        kind=Value("refund"), pay_method=F("original__method"), pay_pending=Value(False),
+    ).values("date", "kind", "pay_method", "pay_pending").annotate(
+        entries=Value(0), net=zero_money, itbis=zero_money, amount=Sum("amount"),
+    ).values_list(*columns)
 
     daily = {}
     methods = {
-        method: {"method": method, "confirmed": ZERO, "pending": ZERO}
+        method: {"method": method, "confirmed": ZERO, "pending": ZERO, "refunded": ZERO}
         for method in Payment.Method.values
     }
     # Read both sets of totals in one database statement for a shared snapshot.
-    for day, kind, method, pending, count, net, tax, amount in sales.union(payments, all=True):
-        row = daily.setdefault(day, {"date": day, "confirmed": ZERO, "pending": ZERO})
+    for day, kind, method, pending, count, net, tax, amount in sales.union(
+        payments, returns, refunds, all=True,
+    ):
+        row = daily.setdefault(day, {
+            "date": day, "count": 0, "subtotal": ZERO, "tax": ZERO, "total": ZERO,
+            "confirmed": ZERO, "pending": ZERO, "refunded": ZERO, "refunded_tax": ZERO,
+            "return_count": 0,
+        })
         if kind == "sale":
             row.update(count=count, subtotal=net, tax=tax, total=amount)
+        elif kind == "return":
+            row.update(return_count=count, refunded=amount, refunded_tax=tax)
+        elif kind == "refund":
+            methods[method]["refunded"] += amount
         else:
             key = "pending" if pending else "confirmed"
             row[key] += amount
             methods[method][key] += amount
+    for row in daily.values():
+        row["net_sales"] = row["total"] - row["refunded"]
     return [daily[day] for day in sorted(daily)], list(methods.values())
 
 
@@ -145,19 +171,25 @@ def sales_report(request):
         response["Content-Disposition"] = f'attachment; filename="novaerp-ventas-{start}-{end}.csv"'
         response.write("\ufeff")
         writer = csv.writer(response)
-        writer.writerow(("Fecha", "Ventas", "Subtotal", "ITBIS", "Total", "Confirmado", "Pendiente"))
+        writer.writerow((
+            "Fecha", "Ventas", "Subtotal", "ITBIS", "Total", "Confirmado", "Pendiente",
+            "Devuelto", "ITBIS devuelto", "Ventas netas",
+        ))
         for day in days:
             writer.writerow([
                 day["date"], day["count"],
-                *(f"{day[key]:.2f}" for key in ("subtotal", "tax", "total", "confirmed", "pending")),
+                *(f"{day[key]:.2f}" for key in (
+                    "subtotal", "tax", "total", "confirmed", "pending", "refunded", "refunded_tax", "net_sales",
+                )),
             ])
         return response
     return JsonResponse({
         "start": start, "end": end, "days": days, "methods": methods,
         "totals": {
             "count": sum(day["count"] for day in days),
+            "return_count": sum(day["return_count"] for day in days),
             **{key: sum((day[key] for day in days), ZERO) for key in (
-                "subtotal", "tax", "total", "confirmed", "pending",
+                "subtotal", "tax", "total", "confirmed", "pending", "refunded", "refunded_tax", "net_sales",
             )},
         },
     })

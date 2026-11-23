@@ -18,7 +18,7 @@ from django.http import JsonResponse
 from django.middleware.csrf import get_token
 from django.utils import timezone
 
-from .models import Customer, Payment, Product, Quote, QuoteLine, Sale, SaleLine, Shift, StockMovement
+from .models import Customer, Payment, Product, Quote, QuoteLine, ReturnPayment, Sale, SaleLine, Shift, StockMovement
 
 CENT = Decimal("0.01")
 ZERO = Decimal("0.00")
@@ -106,6 +106,7 @@ def user_data(user):
         "view_stock_counts": user.has_perm("pos.view_stockcount"),
         "add_stock_count": user.has_perm("pos.add_stockcount"),
         "review_stock_count": user.has_perm("pos.change_stockcount"),
+        "return_sales": user.has_perms(("pos.view_sale", "pos.add_sale", "pos.add_salereturn")),
         "view_reconciliation": user.has_perm("pos.view_paymentreconciliation"),
         "confirm_payment": user.has_perm("pos.add_paymentreconciliation"),
     }
@@ -198,24 +199,33 @@ def shift_data(current):
             ),
         ).values("method", "pending_at_cutoff").annotate(total=Sum("amount"))
     }
+    refunds = {
+        row["original__method"]: row["total"]
+        for row in ReturnPayment.objects.filter(sale_return__shift=current)
+        .values("original__method").annotate(total=Sum("amount"))
+    }
     payment_totals = [
         {
             "method": method,
             "confirmed": payments.get((method, False), ZERO),
             "pending": payments.get((method, True), ZERO),
+            "refunded": refunds.get(method, ZERO),
         }
         for method in Payment.Method.values
     ]
     sales_totals = Sale.objects.filter(shift=current).aggregate(
         sale_count=Count("id"), sales_total=Sum("total", default=ZERO),
     )
-    expected = current.opening_cash + payments.get((Payment.Method.CASH, False), ZERO)
+    cash_refunds = refunds.get(Payment.Method.CASH, ZERO)
+    expected = current.opening_cash + payments.get((Payment.Method.CASH, False), ZERO) - cash_refunds
     return {
         "id": current.id, "opened_at": current.opened_at,
         "opening_cash": current.opening_cash, "expected_cash": expected,
         "counted_cash": current.counted_cash, "closed_at": current.closed_at,
         "difference": current.counted_cash - expected if current.counted_cash is not None else None,
         "payment_totals": payment_totals,
+        "refunded_total": sum(refunds.values(), ZERO),
+        "refunded_cash": cash_refunds,
         **sales_totals,
     }
 
