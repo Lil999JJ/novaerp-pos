@@ -9,7 +9,7 @@ from django.contrib.auth.models import User
 from django.core.cache import cache
 from django.core.exceptions import RequestDataTooBig
 from django.db import IntegrityError, transaction
-from django.db.models import Sum
+from django.db.models import Count, Sum
 from django.http import JsonResponse
 from django.middleware.csrf import get_token
 from django.utils import timezone
@@ -31,7 +31,7 @@ def csrf_rejected(request, reason=""):
 def endpoint(*methods, public=False):
     def decorate(view):
         @wraps(view)
-        def wrapped(request):
+        def wrapped(request, *args, **kwargs):
             if request.method not in methods:
                 response = error("Método no permitido.", 405)
                 response["Allow"] = ", ".join(methods)
@@ -39,7 +39,7 @@ def endpoint(*methods, public=False):
                 response = error("Inicia sesión.", 401)
             else:
                 try:
-                    response = view(request)
+                    response = view(request, *args, **kwargs)
                 except (ValueError, InvalidOperation, KeyError, TypeError, RequestDataTooBig):
                     response = error("Revisa los campos y vuelve a intentarlo.")
             response["Cache-Control"] = "no-store"
@@ -153,14 +153,30 @@ def products(request):
 def shift_data(current):
     if current is None:
         return None
-    cash = Payment.objects.filter(sale__shift=current, method=Payment.Method.CASH).aggregate(
-        total=Sum("amount", default=ZERO),
-    )["total"]
-    expected = current.opening_cash + cash
+    payments = {
+        (row["method"], row["pending"]): row["total"]
+        for row in Payment.objects.filter(sale__shift=current)
+        .values("method", "pending").annotate(total=Sum("amount"))
+    }
+    payment_totals = [
+        {
+            "method": method,
+            "confirmed": payments.get((method, False), ZERO),
+            "pending": payments.get((method, True), ZERO),
+        }
+        for method in Payment.Method.values
+    ]
+    sales_totals = Sale.objects.filter(shift=current).aggregate(
+        sale_count=Count("id"), sales_total=Sum("total", default=ZERO),
+    )
+    expected = current.opening_cash + payments.get((Payment.Method.CASH, False), ZERO)
     return {
-        "id": current.id, "opening_cash": current.opening_cash, "expected_cash": expected,
+        "id": current.id, "opened_at": current.opened_at,
+        "opening_cash": current.opening_cash, "expected_cash": expected,
         "counted_cash": current.counted_cash, "closed_at": current.closed_at,
         "difference": current.counted_cash - expected if current.counted_cash is not None else None,
+        "payment_totals": payment_totals,
+        **sales_totals,
     }
 
 
@@ -168,9 +184,14 @@ def shift_data(current):
 def shift(request):
     if not request.user.has_perm("pos.add_sale"):
         return error("No tienes permiso de caja.", 403)
-    shifts = Shift.objects.filter(cashier=request.user, closed_at__isnull=True)
+    cashier_shifts = Shift.objects.filter(cashier=request.user)
+    shifts = cashier_shifts.filter(closed_at__isnull=True)
     if request.method == "GET":
-        return JsonResponse({"shift": shift_data(shifts.first())})
+        current = shifts.first()
+        previous = None if current else cashier_shifts.filter(
+            closed_at__isnull=False,
+        ).order_by("-closed_at", "-id").first()
+        return JsonResponse({"shift": shift_data(current), "last_closed": shift_data(previous)})
     data = body(request)
     amount = money(data["amount"])
     with transaction.atomic():
@@ -178,7 +199,10 @@ def shift(request):
         current = shifts.select_for_update().first()
         if data["action"] == "open" and current is None:
             current = Shift.objects.create(cashier=request.user, opening_cash=amount)
-        elif data["action"] == "close" and current is not None:
+        elif (
+            data["action"] == "close" and current is not None
+            and data.get("shift_id", current.id) == current.id
+        ):
             current.counted_cash = amount
             current.closed_at = timezone.now()
             current.save(update_fields=["counted_cash", "closed_at"])
@@ -191,9 +215,30 @@ def sale_data(sale):
     return {
         "id": sale.id, "created_at": sale.created_at, "total": sale.total,
         "subtotal": sale.subtotal, "tax": sale.tax,
-        "lines": list(sale.lines.values("name", "unit_price", "quantity", "tax")),
-        "payments": list(sale.payments.values("method", "amount", "reference", "pending")),
+        "lines": list(sale.lines.order_by("id").values("name", "unit_price", "quantity", "tax")),
+        "payments": list(sale.payments.order_by("id").values(
+            "method", "amount", "reference", "pending",
+        )),
     }
+
+
+def sales_visible_to(user):
+    if user.has_perm("pos.view_sale"):
+        return Sale.objects.all()
+    if user.has_perm("pos.add_sale"):
+        return Sale.objects.filter(shift__cashier=user)
+    return None
+
+
+@endpoint("GET")
+def sale_detail(request, sale_id):
+    visible_sales = sales_visible_to(request.user)
+    if visible_sales is None:
+        return error("No tienes permiso de ventas.", 403)
+    sale = visible_sales.filter(pk=sale_id).first()
+    if sale is None:
+        return error("No encontramos la venta.", 404)
+    return JsonResponse({"sale": sale_data(sale)})
 
 
 def checkout_data(data):
@@ -227,11 +272,9 @@ def checkout_data(data):
 @endpoint("GET", "POST")
 def sales(request):
     if request.method == "GET":
-        sales_query = Sale.objects.all()
-        if not request.user.has_perm("pos.view_sale"):
-            if not request.user.has_perm("pos.add_sale"):
-                return error("No tienes permiso de ventas.", 403)
-            sales_query = sales_query.filter(shift__cashier=request.user)
+        sales_query = sales_visible_to(request.user)
+        if sales_query is None:
+            return error("No tienes permiso de ventas.", 403)
         rows = sales_query.order_by("-id").values("id", "created_at", "total")[:100]
         return JsonResponse({"sales": list(rows)})
     if not request.user.has_perm("pos.add_sale"):

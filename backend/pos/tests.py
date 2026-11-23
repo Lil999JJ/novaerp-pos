@@ -1,3 +1,4 @@
+from decimal import Decimal
 from uuid import uuid4
 
 from django.contrib.auth.models import Permission, User
@@ -58,6 +59,58 @@ class CheckoutTests(TestCase):
     def test_cashier_cannot_create_products(self):
         response = self.client.post("/api/products/", {}, content_type="application/json")
         self.assertEqual(response.status_code, 403)
+
+    def test_ticket_preserves_original_sale_and_applies_history_permissions(self):
+        response = self.checkout()
+        self.assertEqual(response.status_code, 201)
+        ticket = response.json()
+        path = f'/api/sales/{ticket["sale"]["id"]}/'
+        self.product.name = "Nombre nuevo"
+        self.product.price = "200.00"
+        self.product.save(update_fields=["name", "price"])
+        self.assertEqual(self.client.get(path).json(), ticket)
+
+        other = User.objects.create_user("otra-caja")
+        self.client.force_login(other)
+        self.assertEqual(self.client.get(path).status_code, 403)
+        other.user_permissions.add(Permission.objects.get(
+            content_type__app_label="pos", codename="add_sale",
+        ))
+        self.assertEqual(self.client.get(path).status_code, 404)
+        self.assertEqual(self.client.get("/api/sales/").json()["sales"], [])
+        other.user_permissions.add(Permission.objects.get(
+            content_type__app_label="pos", codename="view_sale",
+        ))
+        self.assertEqual(self.client.get(path).json(), ticket)
+
+    def test_closing_breaks_down_cash_and_pending_transfer_and_is_retrievable(self):
+        self.assertEqual(self.checkout().status_code, 201)
+        current = self.client.get("/api/shift/").json()["shift"]
+        close = self.client.post(
+            "/api/shift/", {"action": "close", "amount": "540", "shift_id": current["id"]},
+            content_type="application/json",
+        )
+        self.assertEqual(close.status_code, 200)
+        summary = close.json()["shift"]
+        self.assertEqual(summary["sale_count"], 1)
+        self.assertEqual(Decimal(summary["sales_total"]), Decimal("118.00"))
+        self.assertEqual(Decimal(summary["difference"]), Decimal("-10.00"))
+        totals = {row["method"]: row for row in summary["payment_totals"]}
+        self.assertEqual(Decimal(totals["cash"]["confirmed"]), Decimal("50.00"))
+        self.assertEqual(Decimal(totals["transfer"]["confirmed"]), Decimal("0.00"))
+        self.assertEqual(Decimal(totals["transfer"]["pending"]), Decimal("68.00"))
+        self.assertEqual(self.client.get("/api/shift/").json(), {
+            "shift": None, "last_closed": summary,
+        })
+
+    def test_stale_close_does_not_close_another_shift(self):
+        current = self.client.get("/api/shift/").json()["shift"]
+        response = self.client.post(
+            "/api/shift/", {"action": "close", "amount": "500", "shift_id": current["id"] + 1},
+            content_type="application/json",
+        )
+        self.assertEqual(response.status_code, 409)
+        self.assertEqual(self.client.get("/api/shift/").json()["shift"]["id"], current["id"])
 
     def test_authentication_and_csrf_are_required(self):
         anonymous = Client(enforce_csrf_checks=True)

@@ -9,4 +9,5 @@ urlpatterns = [
     path("api/products/", views.products),
     path("api/shift/", views.shift),
     path("api/sales/", views.sales),
+    path("api/sales/<int:sale_id>/", views.sale_detail),
 ]

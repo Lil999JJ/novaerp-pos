@@ -1,20 +1,31 @@
-import { useEffect, useState, type FormEvent, type KeyboardEvent } from 'react'
+import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from 'react'
 import './App.css'
 
 type User = { name: string; manage_inventory: boolean; sell: boolean; view_sales: boolean }
 type Session = { user: User | null; csrf: string }
 type Product = { id: number; sku: string; name: string; barcode: string | null; price: string; tax_rate: string; stock: number }
-type Shift = { opening_cash: string; expected_cash: string; difference: string | null }
+type Shift = {
+  id: number; opened_at: string; closed_at: string | null
+  opening_cash: string; expected_cash: string; counted_cash: string | null; difference: string | null
+  sale_count: number; sales_total: string
+  payment_totals: { method: Payment['method']; confirmed: string; pending: string }[]
+}
+type ShiftStatus = { shift: Shift | null; last_closed: Shift | null }
 type CartLine = { product: Product; quantity: number }
 type SaleSummary = { id: number; total: string; created_at: string }
-type Receipt = SaleSummary & { subtotal: string; tax: string; lines: { name: string; quantity: number; unit_price: string }[] }
 type Payment = { method: keyof typeof methods; amount: string; reference: string }
+type Receipt = SaleSummary & {
+  subtotal: string; tax: string
+  lines: { name: string; quantity: number; unit_price: string }[]
+  payments: (Payment & { pending: boolean })[]
+}
 type Page = 'Caja' | 'Inventario' | 'Ventas'
 
 const methods = { cash: 'Efectivo', card: 'Tarjeta', deposit: 'Depósito', transfer: 'Transferencia' }
 const currency = new Intl.NumberFormat('es-DO', { style: 'currency', currency: 'DOP' })
 const date = new Intl.DateTimeFormat('es-DO', { dateStyle: 'medium', timeStyle: 'short', timeZone: 'America/Santo_Domingo' })
 const message = (error: unknown) => error instanceof Error ? error.message : 'La operación no pudo completarse.'
+const formatAmount = (amount: string) => currency.format(Number(amount))
 
 class ApiError extends Error {
   readonly status: number
@@ -51,6 +62,7 @@ function App() {
   const [notice, setNotice] = useState('')
   const [busy, setBusy] = useState(false)
   const [showProductForm, setShowProductForm] = useState(false)
+  const receiptHeading = useRef<HTMLHeadingElement>(null)
   const user = session?.user
   const csrf = session?.csrf
 
@@ -64,13 +76,19 @@ function App() {
     if (!user) return
     void api<{ products: Product[] }>('products').then((data) => setProducts(data.products)).catch((err) => setError(message(err)))
     if (user.sell) {
-      void api<{ shift: Shift | null }>('shift').then((data) => setShift(data.shift)).catch((err) => setError(message(err)))
+      void api<ShiftStatus>('shift').then((data) => {
+        setShift(data.shift)
+        setClosing(data.last_closed)
+      }).catch((err) => setError(message(err)))
     }
   }, [user])
   useEffect(() => {
     if (page !== 'Ventas' || !user) return
     void api<{ sales: SaleSummary[] }>('sales').then((data) => setSales(data.sales)).catch((err) => setError(message(err)))
   }, [page, user])
+  useEffect(() => {
+    if (receipt) receiptHeading.current?.focus()
+  }, [receipt])
 
   const filtered = products.filter((product) =>
     [product.name, product.sku, product.barcode].some((value) => value?.toLowerCase().includes(query.trim().toLowerCase())),
@@ -124,10 +142,13 @@ function App() {
     const amount = new FormData(event.currentTarget).get('amount')
     const action = shift ? 'close' : 'open'
     void perform(async () => {
-      const data = await api<{ shift: Shift }>('shift', csrf, { amount, action })
+      const data = await api<{ shift: Shift }>('shift', csrf, { amount, action, shift_id: shift?.id })
       setShift(action === 'open' ? data.shift : null)
       setClosing(action === 'close' ? data.shift : null)
-      if (action === 'close') setCart([])
+      if (action === 'close') {
+        setCart([])
+        setReceipt(undefined)
+      }
     })
   }
 
@@ -184,7 +205,15 @@ function App() {
     setQuery('')
     setError('')
     setNotice('')
+    setReceipt(undefined)
     setPage(nextPage)
+  }
+
+  function openReceipt(saleId: number) {
+    void perform(async () => {
+      const result = await api<{ sale: Receipt }>('sales/' + saleId)
+      setReceipt(result.sale)
+    })
   }
 
   if (!user) return (
@@ -232,13 +261,43 @@ function App() {
         {page === 'Caja' && <section className="panel shift">
           <div><h2>{shift ? 'Turno actual' : 'Abrir turno'}</h2>
             {shift && <p>Efectivo esperado <strong>{currency.format(Number(shift.expected_cash))}</strong></p>}
-            {closing && <p>Diferencia al cierre <strong>{currency.format(Number(closing.difference))}</strong></p>}
           </div>
           <form onSubmit={changeShift} key={shift ? 'close' : 'open'}>
             <label>{shift ? 'Efectivo contado' : 'Fondo inicial'}<input name="amount" type="number" min="0" step="0.01" required /></label>
             <button disabled={busy || attemptFailed || (Boolean(shift) && cart.length > 0)}>{shift ? 'Cerrar turno' : 'Abrir turno'}</button>
           </form>
         </section>}
+        {page === 'Caja' && closing && (
+          <section className="panel shift-report" aria-labelledby="closing-title">
+            <header className="closing-heading">
+              <div>
+                <h2 id="closing-title">Cierre de turno #{closing.id}</h2>
+                <p>{date.format(new Date(closing.opened_at))} – {closing.closed_at && date.format(new Date(closing.closed_at))}</p>
+              </div>
+              <button className="print-action" onClick={() => window.print()}>Imprimir cierre</button>
+            </header>
+            <dl className="closing-totals">
+              <div><dt>Ventas registradas</dt><dd>{closing.sale_count} · {formatAmount(closing.sales_total)}</dd></div>
+              <div><dt>Fondo inicial</dt><dd>{formatAmount(closing.opening_cash)}</dd></div>
+              <div><dt>Efectivo esperado</dt><dd>{formatAmount(closing.expected_cash)}</dd></div>
+              <div><dt>Efectivo contado</dt><dd>{formatAmount(closing.counted_cash ?? '0')}</dd></div>
+              <div><dt>Diferencia de caja</dt><dd>{formatAmount(closing.difference ?? '0')}</dd></div>
+            </dl>
+            <div className="table-wrap">
+              <table>
+                <caption>Totales por medio de pago</caption>
+                <thead><tr><th>Método</th><th className="number">Confirmado</th><th className="number">Pendiente</th></tr></thead>
+                <tbody>{closing.payment_totals.map((payment) => (
+                  <tr key={payment.method}>
+                    <td>{methods[payment.method]}</td>
+                    <td className="number">{formatAmount(payment.confirmed)}</td>
+                    <td className="number">{formatAmount(payment.pending)}</td>
+                  </tr>
+                ))}</tbody>
+              </table>
+            </div>
+          </section>
+        )}
         {page === 'Inventario' && user.manage_inventory && showProductForm && <form className="panel product-form" onSubmit={addProduct}>
           <h2>Registrar producto</h2>
           <div className="form-grid">
@@ -252,8 +311,14 @@ function App() {
           <button className="primary" disabled={busy}>Guardar producto</button>
         </form>}
         {page === 'Ventas' ? <section className="panel"><h2>Ventas recientes</h2>
-          {sales.length ? <table><thead><tr><th>Venta</th><th>Fecha</th><th className="number">Total</th></tr></thead>
-            <tbody>{sales.map((sale) => <tr key={sale.id}><td>#{sale.id}</td><td>{date.format(new Date(sale.created_at))}</td><td className="number">{currency.format(Number(sale.total))}</td></tr>)}</tbody></table>
+          {sales.length ? <div className="table-wrap"><table>
+            <thead><tr><th>Venta</th><th>Fecha</th><th className="number">Total</th><th aria-label="Acciones" /></tr></thead>
+            <tbody>{sales.map((sale) => <tr key={sale.id}>
+              <td>#{sale.id}</td><td>{date.format(new Date(sale.created_at))}</td>
+              <td className="number">{formatAmount(sale.total)}</td>
+              <td><button type="button" aria-label={'Ver ticket de venta ' + sale.id} disabled={busy} onClick={() => openReceipt(sale.id)}>Ver ticket</button></td>
+            </tr>)}</tbody>
+          </table></div>
             : <p className="empty">Todavía no hay ventas registradas.</p>}
         </section> : <div className={page === 'Caja' ? 'register' : undefined}>
           <section className="panel catalog">
@@ -302,9 +367,16 @@ function App() {
           </section>}
         </div>}
         {receipt && <section className="panel receipt">
-          <h2>Ticket interno #{receipt.id}</h2><p>{date.format(new Date(receipt.created_at))}</p>
+          <h2 ref={receiptHeading} tabIndex={-1}>Ticket interno #{receipt.id}</h2><p>{date.format(new Date(receipt.created_at))}</p>
           {receipt.lines.map((line, index) => <p key={index}>{line.quantity} × {line.name} · {currency.format(Number(line.unit_price))}</p>)}
-          <p>ITBIS {currency.format(Number(receipt.tax))}</p><strong>Total {currency.format(Number(receipt.total))}</strong>
+          <p>Subtotal {formatAmount(receipt.subtotal)} · ITBIS {formatAmount(receipt.tax)}</p>
+          <strong>Total {formatAmount(receipt.total)}</strong>
+          <ul className="ticket-payments">{receipt.payments.map((payment, index) => (
+            <li key={index}>
+              {methods[payment.method]} · {formatAmount(payment.amount)}
+              {payment.pending && ' · Pendiente de verificación'}
+            </li>
+          ))}</ul>
           <div className="receipt-actions"><button onClick={() => window.print()}>Imprimir ticket</button><button onClick={() => setReceipt(undefined)}>Cerrar ticket</button></div>
         </section>}
       </main>

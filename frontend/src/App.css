@@ -53,6 +53,13 @@ legend { padding: 0; margin-bottom: 6px; font-weight: 700; }
 .notice { border: 1px solid #b5d8c3; color: #16503a; background: #e9f5ed; }
 .receipt p, .receipt-actions { margin: 6px 0; }
 .receipt-actions { display: flex; gap: 8px; }
+.ticket-payments { margin: 10px 0; padding-left: 18px; }
+.closing-heading { display: flex; justify-content: space-between; align-items: start; flex-wrap: wrap; gap: 10px; }
+.closing-heading p { margin-top: 5px; }
+.closing-totals { display: grid; grid-template-columns: repeat(auto-fit, minmax(145px, 1fr)); gap: 14px; }
+.closing-totals dt { font-size: 13px; color: #4b605d; }
+.closing-totals dd { margin: 4px 0 0; font-weight: 650; font-variant-numeric: tabular-nums; }
+.shift-report caption { text-align: left; font-weight: 650; padding-top: 8px; }
 .login { min-height: 100vh; display: grid; grid-template-columns: minmax(200px, 34vw) minmax(0, 1fr); }
 .login-brand { color: #eef7f3; background: #113431; align-items: flex-start; padding: 40px; }
 .login-form { align-self: center; justify-self: center; width: min(calc(100% - 32px), 360px); display: grid; gap: 16px; padding: 28px 0; }
@@ -74,7 +81,9 @@ legend { padding: 0; margin-bottom: 6px; font-weight: 700; }
 }
 @media print {
   .shell { display: block; }
-  .sidebar, .workspace > :not(.receipt), .receipt-actions { display: none; }
-  .workspace, .receipt { padding: 0; margin: 0; border: 0; }
+  .sidebar, .workspace:has(.receipt) > :not(.receipt),
+  .workspace:not(:has(.receipt)) > :not(.shift-report), .receipt-actions, .print-action { display: none; }
+  .workspace, .receipt, .shift-report { padding: 0; margin: 0; border: 0; }
   .receipt { width: 54mm; font-size: 10pt; color: #000; }
+  .shift-report { color: #000; }
 }
