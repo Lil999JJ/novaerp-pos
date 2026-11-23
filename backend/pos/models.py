@@ -107,10 +107,17 @@ class Payment(models.Model):
     amount = models.DecimalField(max_digits=12, decimal_places=2)
     reference = models.CharField(max_length=80, blank=True)
     pending = models.BooleanField(default=False)
+    cash_received = models.DecimalField(max_digits=12, decimal_places=2, null=True, blank=True)
 
     class Meta:
         indexes = [
             models.Index(fields=["-id"], condition=Q(pending=True), name="pending_payment_queue"),
+        ]
+        constraints = [
+            models.CheckConstraint(
+                condition=Q(cash_received__isnull=True) | Q(method="cash", cash_received__gte=F("amount")),
+                name="valid_payment_cash_received",
+            ),
         ]
 
 

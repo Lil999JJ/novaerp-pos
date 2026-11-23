@@ -1,3 +1,5 @@
+import hashlib
+import json
 from datetime import timedelta
 from decimal import Decimal
 from uuid import uuid4
@@ -57,6 +59,39 @@ class CheckoutTests(TestCase):
         self.assertEqual(self.checkout().status_code, 201)
         self.payload["payments"][1]["reference"] = "BANCO-02"
         self.assertEqual(self.checkout().status_code, 409)
+
+    def test_cash_change_is_saved_and_does_not_inflate_cash_shift(self):
+        self.payload["payments"][0]["cash_received"] = "62.15"
+        result = self.checkout()
+        self.assertEqual(result.status_code, 201, result.json())
+        sale = result.json()["sale"]
+        self.assertEqual(sale["payments"][0]["cash_received"], "62.15")
+        self.assertEqual(sale["payments"][0]["cash_change"], "12.15")
+        self.assertIsNone(sale["payments"][1]["cash_change"])
+        self.assertEqual(self.client.get("/api/shift/").json()["shift"]["expected_cash"], "550.00")
+        self.assertEqual(self.client.get(f'/api/sales/{sale["id"]}/').json(), result.json())
+        self.assertEqual(self.checkout().json(), result.json())
+        self.payload["payments"][0]["cash_received"] = "63.00"
+        self.assertEqual(self.checkout().status_code, 409)
+
+    def test_invalid_cash_received_leaves_the_sale_and_inventory_untouched(self):
+        self.payload["payments"][0]["cash_received"] = "49.99"
+        self.assertEqual(self.checkout().status_code, 400)
+        self.payload["payments"][0].pop("cash_received")
+        self.payload["payments"][1]["cash_received"] = "68.00"
+        self.assertEqual(self.checkout().status_code, 400)
+        self.assertFalse(Sale.objects.exists())
+        self.product.refresh_from_db()
+        self.assertEqual(self.product.stock, 1)
+
+    def test_payment_without_cash_received_keeps_the_legacy_fingerprint(self):
+        self.assertEqual(self.checkout().status_code, 201)
+        previous = [
+            [(self.product.id, 1)],
+            [("cash", "50.00", ""), ("transfer", "68.00", "BANCO-01")],
+        ]
+        fingerprint = hashlib.sha256(json.dumps(previous).encode()).hexdigest()
+        self.assertEqual(Sale.objects.get().fingerprint, fingerprint)
 
     def test_cashier_cannot_create_products(self):
         response = self.client.post("/api/products/", {}, content_type="application/json")

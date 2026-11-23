@@ -83,4 +83,13 @@ se registra una salida o entrada después del conteo, el sistema solicita un
 conteo nuevo para ajustar el saldo. Cada ajuste aplicado aparece en el
 historial con su conteo de origen y la persona que lo aprobó.
 
-Sucursales, MFA, cámara e IA quedan para entregas posteriores.
+En **Caja**, puedes escribir el SKU o escanear con un lector que funcione
+como teclado y envíe Enter. **Escanear con cámara** agrega el producto en
+la misma pantalla de caja. La cámara requiere un origen seguro y permiso
+del navegador. Desde el celular, abre la aplicación mediante HTTPS.
+Al cobrar en efectivo, puedes indicar cuánto entregó el cliente y ver el
+cambio antes de finalizar. El ticket conserva ambos importes y el cierre
+de caja toma únicamente el monto neto del pago.
+
+Sucursales, MFA, emparejamiento entre celular y PC e IA quedan para entregas
+posteriores.

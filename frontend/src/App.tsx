@@ -3,6 +3,8 @@ import { api as request, ApiError, message } from './api'
 import { CustomerPicker, CustomersPage, QuotesPage, type Customer, type Quote } from './Commerce'
 import { PurchasesPage, StockMovements } from './Purchases'
 import { ReconciliationPage, SalesReportPage } from './Finance'
+import { BarcodeScanner } from './BarcodeScanner'
+import { findScannedProduct } from './barcode'
 import './App.css'
 
 type User = {
@@ -25,11 +27,13 @@ type Shift = {
 type ShiftStatus = { shift: Shift | null; last_closed: Shift | null }
 type CartLine = { product: Product; quantity: number }
 type SaleSummary = { id: number; total: string; created_at: string }
-type Payment = { method: keyof typeof methods; amount: string; reference: string }
+type Payment = { method: keyof typeof methods; amount: string; reference: string; cash_received?: string }
 type Receipt = SaleSummary & {
   subtotal: string; tax: string; customer_name: string; quote_id: number | null
   lines: { name: string; quantity: number; unit_price: string }[]
-  payments: (Payment & { pending: boolean })[]
+  payments: (Omit<Payment, 'cash_received'> & {
+    pending: boolean; cash_received: string | null; cash_change: string | null
+  })[]
 }
 type Page = 'Caja' | 'Inventario' | 'Ventas' | 'Clientes' | 'Cotizaciones' | 'Compras' | 'Proveedores' | 'Conciliación' | 'Reportes'
 type Checkout = {
@@ -67,6 +71,7 @@ function App() {
   const receiptHeading = useRef<HTMLHeadingElement>(null)
   const user = session?.user
   const csrf = session?.csrf
+  const canScan = page === 'Caja' && Boolean(shift) && !busy && !attemptFailed && !checkoutQuote
 
   useEffect(() => {
     void api<Session>('session').then((data) => {
@@ -131,13 +136,28 @@ function App() {
   }
 
   function scan(event: KeyboardEvent<HTMLInputElement>) {
-    if (event.key !== 'Enter' || page !== 'Caja' || !shift || busy || attemptFailed || checkoutQuote) return
-    const code = query.trim()
-    const found = products.find((product) => product.barcode === code || product.sku === code)
-    if (found && found.stock > 0) {
-      changeQuantity(found, 1)
-      setQuery('')
+    if (event.key !== 'Enter') return
+    addScannedProduct(query, false)
+  }
+
+  function addScannedProduct(raw: string, camera: boolean) {
+    const code = raw.trim()
+    if (!canScan || !code) return
+    setNotice('')
+    setError('')
+    const found = code.length <= 48 ? findScannedProduct(products, code) : undefined
+    if (!found) {
+      if (camera) setError('El código capturado no coincide con ningún producto del catálogo.')
+      return
     }
+    const reserved = cart.find((line) => line.product.id === found.id)?.quantity ?? 0
+    if (reserved >= found.stock) {
+      setError('No quedan unidades disponibles de ' + found.name + '.')
+      return
+    }
+    changeQuantity(found, 1)
+    setQuery('')
+    setNotice(found.name + ' agregado a la venta.')
   }
 
   function changeShift(event: FormEvent<HTMLFormElement>) {
@@ -180,6 +200,7 @@ function App() {
       }),
       payments: payments.map((payment, index) => ({
         ...payment, amount: payment.amount || (index === 0 && payments.length === 1 ? total.toFixed(2) : ''),
+        cash_received: payment.method === 'cash' ? payment.cash_received || undefined : undefined,
       })),
     }
     setCheckout(submission)
@@ -367,6 +388,9 @@ function App() {
           <section className="panel catalog">
             <h2>{page === 'Caja' ? 'Productos' : 'Inventario disponible'}</h2>
             <input aria-label="Buscar productos" placeholder="Busca por nombre, SKU o código de barras" value={query} onChange={(event) => setQuery(event.target.value)} onKeyDown={scan} />
+            {page === 'Caja' && (canScan
+              ? <BarcodeScanner onCode={(code) => addScannedProduct(code, true)} />
+              : <div className="barcode-scanner"><button type="button" disabled>Escanear con cámara</button></div>)}
             {filtered.length ? <div className="table-wrap"><table>
               <thead><tr><th>Producto</th><th className="number">Stock</th><th className="number">Precio</th>
                 {(page === 'Caja' || user.view_movements) && <th aria-label="Acciones" />}</tr></thead>
@@ -404,14 +428,36 @@ function App() {
             {hasItems && <form onSubmit={(event) => { event.preventDefault(); registerSale() }}>
               <fieldset disabled={busy || attemptFailed}>
                 <legend>Medios de pago</legend>
-                {payments.map((payment, index) => <div className="payment" key={index}>
-                  <label>Método<select value={payment.method} onChange={(event) => updatePayment(index, { method: event.target.value as Payment['method'], reference: '' })}>
-                    {Object.entries(methods).map(([key, label]) => <option key={key} value={key}>{label}</option>)}
-                  </select></label>
-                  <label>Importe<input type="number" min="0.01" step="0.01" value={payment.amount} required={payments.length > 1} placeholder={payments.length === 1 ? total.toFixed(2) : ''} onChange={(event) => updatePayment(index, { amount: event.target.value })} /></label>
-                  {payment.method !== 'cash' && <label>Referencia<input required maxLength={80} value={payment.reference} onChange={(event) => updatePayment(index, { reference: event.target.value })} /></label>}
-                  {payments.length > 1 && <button type="button" onClick={() => setPayments((current) => current.filter((_, position) => position !== index))}>Quitar pago</button>}
-                </div>)}
+                {payments.map((payment, index) => {
+                  const applied = Number(payment.amount || (payments.length === 1 ? total.toFixed(2) : '0'))
+                  const change = Math.round(Number(payment.cash_received) * 100) - Math.round(applied * 100)
+                  return (
+                    <div className="payment" key={index}>
+                      <label>Método<select value={payment.method} onChange={(event) => updatePayment(index, {
+                        method: event.target.value as Payment['method'], reference: '', cash_received: undefined,
+                      })}>
+                        {Object.entries(methods).map(([key, label]) => <option key={key} value={key}>{label}</option>)}
+                      </select></label>
+                      <label>Importe aplicado<input type="number" min="0.01" step="0.01" value={payment.amount}
+                        required={payments.length > 1} placeholder={payments.length === 1 ? total.toFixed(2) : ''}
+                        onChange={(event) => updatePayment(index, { amount: event.target.value })} /></label>
+                      {payment.method === 'cash' ? (
+                        <>
+                          <label>Efectivo recibido<input type="number" inputMode="decimal" min={Math.max(applied, 0.01).toFixed(2)}
+                            max="9999999999.99" step="0.01" value={payment.cash_received ?? ''}
+                            placeholder="Opcional" onChange={(event) => updatePayment(index, { cash_received: event.target.value })} /></label>
+                          {payment.cash_received && <p className="cash-change" aria-live="polite">
+                            {change >= 0 ? 'Cambio ' : 'Faltan '}<strong>{currency.format(Math.abs(change) / 100)}</strong>
+                          </p>}
+                        </>
+                      ) : <label>Referencia<input required maxLength={80} value={payment.reference}
+                        onChange={(event) => updatePayment(index, { reference: event.target.value })} /></label>}
+                      {payments.length > 1 && <button type="button" onClick={() => setPayments((current) =>
+                        current.filter((_, position) => position !== index),
+                      )}>Quitar pago</button>}
+                    </div>
+                  )
+                })}
                 <button type="button" disabled={payments.length >= 8} onClick={() => setPayments((current) => [...current, { method: 'cash', amount: '', reference: '' }])}>Agregar otro pago</button>
               </fieldset>
               <button className="primary charge" disabled={busy || !shift}>{attemptFailed ? 'Reintentar el mismo cobro' : 'Registrar cobro'}</button>
@@ -434,6 +480,9 @@ function App() {
             <li key={index}>
               {methods[payment.method]} · {formatAmount(payment.amount)}
               {payment.pending && ' · Pendiente de verificación'}
+              {payment.cash_received != null && payment.cash_change != null && (
+                <small>Recibido {formatAmount(payment.cash_received)} · Cambio {formatAmount(payment.cash_change)}</small>
+              )}
             </li>
           ))}</ul>
           <div className="receipt-actions"><button onClick={() => window.print()}>Imprimir ticket</button><button onClick={() => setReceipt(undefined)}>Cerrar ticket</button></div>

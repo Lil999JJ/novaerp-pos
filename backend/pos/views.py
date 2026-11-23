@@ -4,6 +4,7 @@ import re
 from datetime import date
 from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 from functools import wraps
+from typing import NamedTuple
 from uuid import UUID
 
 from django.contrib.auth import authenticate, login, logout
@@ -21,6 +22,13 @@ from .models import Customer, Payment, Product, Quote, QuoteLine, Sale, SaleLine
 
 CENT = Decimal("0.01")
 ZERO = Decimal("0.00")
+
+
+class CheckoutPayment(NamedTuple):
+    method: Payment.Method
+    amount: Decimal
+    reference: str
+    cash_received: Decimal | None
 
 
 def error(message, status=400):
@@ -244,14 +252,18 @@ def shift(request):
 
 
 def sale_data(sale):
+    payments = list(sale.payments.order_by("id").values(
+        "method", "amount", "reference", "pending", "cash_received",
+    ))
+    for payment in payments:
+        received = payment["cash_received"]
+        payment["cash_change"] = received - payment["amount"] if received is not None else None
     return {
         "id": sale.id, "created_at": sale.created_at, "total": sale.total,
         "subtotal": sale.subtotal, "tax": sale.tax,
         "customer_name": sale.customer_name, "quote_id": sale.quote_id,
         "lines": list(sale.lines.order_by("id").values("name", "unit_price", "quantity", "tax")),
-        "payments": list(sale.payments.order_by("id").values(
-            "method", "amount", "reference", "pending",
-        )),
+        "payments": payments,
     }
 
 
@@ -302,7 +314,10 @@ def checkout_payments(entries):
         reference = string(row.get("reference", ""), 80)
         if amount <= ZERO or (method != Payment.Method.CASH and not reference):
             raise ValueError("Pago inválido")
-        payments.append((method, amount, reference))
+        received = money(row["cash_received"]) if row.get("cash_received") is not None else None
+        if received is not None and (method != Payment.Method.CASH or received < amount):
+            raise ValueError("Efectivo recibido inválido")
+        payments.append(CheckoutPayment(method, amount, reference, received))
     return payments
 
 
@@ -469,9 +484,12 @@ def sales(request):
         return error("No tienes permiso para usar este registro.", 403)
     quantities = {} if quote_id else item_quantities(data["items"])
     payments = checkout_payments(data["payments"])
-    operation = [sorted(quantities.items()), payments]
+    # The original payment tuple keeps existing checkout references valid.
+    operation = [sorted(quantities.items()), [payment[:3] for payment in payments]]
     if quote_id or customer_id:
         operation.append({"quote": quote_id, "customer": customer_id})
+    if any(payment.cash_received is not None for payment in payments):
+        operation.append({"cash_received": [payment.cash_received for payment in payments]})
     signature = json.dumps(operation, default=str)
     fingerprint = hashlib.sha256(signature.encode()).hexdigest()
     with transaction.atomic():
@@ -527,7 +545,7 @@ def sales(request):
             ))
             product.stock -= quantity
         total = money(subtotal + tax)
-        if sum(amount for _, amount, _ in payments) != total:
+        if sum(payment.amount for payment in payments) != total:
             return error(f"Los pagos deben sumar RD$ {total}.")
         try:
             with transaction.atomic():
@@ -550,8 +568,11 @@ def sales(request):
             for product in available
         ])
         Payment.objects.bulk_create([
-            Payment(sale=sale, method=method, amount=amount, reference=payment_reference,
-                    pending=method in {Payment.Method.DEPOSIT, Payment.Method.TRANSFER})
-            for method, amount, payment_reference in payments
+            Payment(
+                sale=sale, method=payment.method, amount=payment.amount,
+                reference=payment.reference, cash_received=payment.cash_received,
+                pending=payment.method in {Payment.Method.DEPOSIT, Payment.Method.TRANSFER},
+            )
+            for payment in payments
         ])
         return JsonResponse({"sale": sale_data(sale)}, status=201)

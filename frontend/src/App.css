@@ -21,6 +21,10 @@ p, small { color: #516764; }
 .shift input { max-width: 150px; }
 .register { display: grid; grid-template-columns: minmax(0, 1fr) minmax(280px, 340px); gap: 16px; align-items: start; }
 .catalog > input { margin: 14px 0 8px; }
+.barcode-scanner { margin-bottom: 10px; }
+.barcode-scanner p { margin-top: 8px; }
+.barcode-scanner video:not([hidden]) { display: block; width: 100%; max-width: 420px; max-height: 245px; margin-top: 8px; border-radius: 8px; background: #142a2b; }
+.barcode-scanner video[hidden] { display: none; }
 label { display: grid; gap: 5px; font-size: 13px; font-weight: 650; }
 input, select { display: block; width: 100%; padding: 9px 10px; min-height: 39px; border: 1px solid #b9cac4; border-radius: 7px; background: #fff; color: #142a2b; }
 input::placeholder { color: #536963; }
@@ -46,6 +50,7 @@ fieldset { min-width: 0; border: 0; padding: 0; margin: 0 0 12px; }
 legend { padding: 0; margin-bottom: 6px; font-weight: 700; }
 .payment { display: grid; grid-template-columns: 1fr 1fr; gap: 7px; margin-bottom: 8px; }
 .payment label:nth-child(3) { grid-column: 1 / -1; }
+.cash-change { grid-column: 1 / -1; color: #174039; }
 .charge { width: 100%; margin-bottom: 6px; }
 .form-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; margin: 16px 0; }
 .alert, .notice { padding: 10px 12px; margin: 0 0 14px; border-radius: 7px; }
@@ -54,6 +59,7 @@ legend { padding: 0; margin-bottom: 6px; font-weight: 700; }
 .receipt p, .receipt-actions { margin: 6px 0; }
 .receipt-actions { display: flex; gap: 8px; }
 .ticket-payments { margin: 10px 0; padding-left: 18px; }
+.ticket-payments small { display: block; }
 .closing-heading { display: flex; justify-content: space-between; align-items: start; flex-wrap: wrap; gap: 10px; }
 .closing-heading p { margin-top: 5px; }
 .closing-totals { display: grid; grid-template-columns: repeat(auto-fit, minmax(145px, 1fr)); gap: 14px; }
