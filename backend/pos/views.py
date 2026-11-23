@@ -11,6 +11,7 @@ from django.contrib.auth import authenticate, login, logout
 from django.contrib.auth.models import User
 from django.core.cache import cache
 from django.core.exceptions import RequestDataTooBig, ValidationError
+from django.core.paginator import InvalidPage, Paginator
 from django.core.validators import validate_email
 from django.db import IntegrityError, transaction
 from django.db.models import BooleanField, Case, Count, Exists, F, OuterRef, Q, Sum, Value, When
@@ -91,6 +92,7 @@ def user_data(user):
         "manage_inventory": user.has_perm("pos.add_product"),
         "sell": user.has_perm("pos.add_sale"),
         "view_sales": user.has_perm("pos.view_sale"),
+        "view_shift_closings": user.has_perm("pos.view_shift"),
         "view_customers": user.has_perm("pos.view_customer"),
         "add_customer": user.has_perm("pos.add_customer"),
         "change_customer": user.has_perm("pos.change_customer"),
@@ -275,6 +277,44 @@ def shift(request):
         else:
             return error("El turno cambió. Actualiza la caja.", 409)
         return JsonResponse({"shift": shift_data(current)})
+
+
+@endpoint("GET")
+def shift_closings(request):
+    if not request.user.has_perm("pos.view_shift"):
+        return error("No tienes permiso para consultar los cierres de caja.", 403)
+    try:
+        start, stop = local_date_bounds(request.GET)
+    except ValueError as exc:
+        return error(str(exc))
+    shifts = Shift.objects.filter(closed_at__isnull=False)
+    if start:
+        shifts = shifts.filter(closed_at__gte=start)
+    if stop:
+        shifts = shifts.filter(closed_at__lt=stop)
+    cashier = string(request.GET.get("cashier", ""), 150)
+    if "\x00" in cashier:
+        return error("Escribe un usuario de caja válido.")
+    if cashier:
+        shifts = shifts.filter(cashier__username__icontains=cashier)
+    rows = shifts.order_by("-closed_at", "-id").values(
+        "id", "opened_at", "closed_at", "counted_cash", cashier_username=F("cashier__username"),
+    )
+    try:
+        page = Paginator(rows, 25).page(request.GET.get("page", 1))
+    except InvalidPage:
+        return error("La página solicitada no es válida.")
+    return JsonResponse({"shifts": list(page), "has_next": page.has_next()})
+
+
+@endpoint("GET")
+def shift_closing_detail(request, shift_id):
+    if not request.user.has_perm("pos.view_shift"):
+        return error("No tienes permiso para consultar los cierres de caja.", 403)
+    current = Shift.objects.select_related("cashier").filter(pk=shift_id, closed_at__isnull=False).first()
+    if current is None:
+        return error("No encontramos el cierre de caja.", 404)
+    return JsonResponse({"shift": {**shift_data(current), "cashier_username": current.cashier.username}})
 
 
 def sale_data(sale):
@@ -488,6 +528,21 @@ def quote_detail(request, quote_id):
     return JsonResponse({"quote": quote_data(quote)})
 
 
+def local_date_bounds(params):
+    try:
+        start = date.fromisoformat(params["start"]) if params.get("start") else None
+        end = date.fromisoformat(params["end"]) if params.get("end") else None
+    except ValueError as exc:
+        raise ValueError("Selecciona fechas válidas para el historial.") from exc
+    if start and end and start > end:
+        raise ValueError("La fecha Desde debe ser anterior o igual a la fecha Hasta.")
+    local_zone = timezone.get_default_timezone()
+    return (
+        datetime.combine(start, time.min, local_zone) if start else None,
+        datetime.combine(end + timedelta(days=1), time.min, local_zone) if end and end < date.max else None,
+    )
+
+
 def sale_history(request):
     sales_query = sales_visible_to(request.user)
     if sales_query is None:
@@ -495,19 +550,13 @@ def sale_history(request):
 
     params = request.GET
     try:
-        start = date.fromisoformat(params["start"]) if params.get("start") else None
-        end = date.fromisoformat(params["end"]) if params.get("end") else None
-    except ValueError:
-        return error("Selecciona fechas válidas para el historial.")
-    if start and end and start > end:
-        return error("La fecha Desde debe ser anterior o igual a la fecha Hasta.")
-    local_zone = timezone.get_default_timezone()
+        start, stop = local_date_bounds(params)
+    except ValueError as exc:
+        return error(str(exc))
     if start:
-        sales_query = sales_query.filter(created_at__gte=datetime.combine(start, time.min, local_zone))
-    if end and end < date.max:
-        sales_query = sales_query.filter(
-            created_at__lt=datetime.combine(end + timedelta(days=1), time.min, local_zone),
-        )
+        sales_query = sales_query.filter(created_at__gte=start)
+    if stop:
+        sales_query = sales_query.filter(created_at__lt=stop)
 
     search = string(params.get("q", ""), 140)
     if "\x00" in search:

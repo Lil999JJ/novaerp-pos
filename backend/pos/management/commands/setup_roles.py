@@ -20,7 +20,7 @@ class Command(BaseCommand):
                 "add_sale", "add_product", "view_sale", "view_customer", "add_customer",
                 "change_customer", "view_quote", "add_quote", "add_purchasereceipt",
                 "view_paymentreconciliation", "view_stockcount", "add_stockcount", "change_stockcount",
-                "add_salereturn",
+                "add_salereturn", "view_shift",
                 *purchasing, *purchasing_write,
             ],
             "Auditoría": [*finance, "view_quote", "view_stockcount", *purchasing],

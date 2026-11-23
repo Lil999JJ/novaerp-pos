@@ -1,0 +1,160 @@
+import { useEffect, useRef, useState, type FormEvent } from 'react'
+import { api, message } from './api'
+import { methods } from './payments'
+
+export type Shift = {
+  id: number; opened_at: string; closed_at: string | null
+  opening_cash: string; expected_cash: string; counted_cash: string | null; difference: string | null
+  sale_count: number; sales_total: string
+  refunded_total: string; refunded_cash: string; voided_total: string
+  payment_totals: { method: keyof typeof methods; confirmed: string; pending: string; refunded: string; voided: string }[]
+}
+
+type Closing = Shift & { cashier_username: string }
+type Summary = Pick<Closing, 'id' | 'closed_at' | 'cashier_username' | 'counted_cash'>
+type History = { shifts: Summary[]; has_next: boolean }
+
+const emptyFilters = { start: '', end: '', cashier: '' }
+const date = new Intl.DateTimeFormat('es-DO', {
+  dateStyle: 'medium', timeStyle: 'short', timeZone: 'America/Santo_Domingo',
+})
+const currency = new Intl.NumberFormat('es-DO', { style: 'currency', currency: 'DOP' })
+const amount = (value: string | null) => value === null ? '—' : currency.format(Number(value))
+const time = (value: string | null) => value ? date.format(new Date(value)) : '—'
+
+export function ShiftClosingDocument({ closing, cashier, onClose }: {
+  closing: Shift; cashier?: string; onClose?: () => void
+}) {
+  const heading = useRef<HTMLHeadingElement>(null)
+  const fromHistory = Boolean(onClose)
+  useEffect(() => { if (fromHistory) heading.current?.focus() }, [closing.id, fromHistory])
+
+  return (
+    <section className="panel shift-report" aria-labelledby="closing-title">
+      <header className="closing-heading">
+        <div>
+          <h2 id="closing-title" ref={heading} tabIndex={onClose ? -1 : undefined}>Cierre de turno #{closing.id}</h2>
+          {cashier && <p>Cajero: {cashier}</p>}
+          <p>Apertura {time(closing.opened_at)} · Cierre {time(closing.closed_at)}</p>
+        </div>
+        <div className="document-actions print-action">
+          <button type="button" onClick={() => window.print()}>Imprimir cierre</button>
+          {onClose && <button type="button" onClick={onClose}>Volver al historial</button>}
+        </div>
+      </header>
+      <dl className="closing-totals">
+        <div><dt>Ventas registradas</dt><dd>{closing.sale_count} · {amount(closing.sales_total)}</dd></div>
+        <div><dt>Reembolsos del turno</dt><dd>{amount(closing.refunded_total)}</dd></div>
+        <div><dt>Reembolsos en efectivo</dt><dd>{amount(closing.refunded_cash)}</dd></div>
+        <div><dt>Anulado sin reembolso</dt><dd>{amount(closing.voided_total)}</dd></div>
+        <div><dt>Fondo inicial</dt><dd>{amount(closing.opening_cash)}</dd></div>
+        <div><dt>Efectivo esperado</dt><dd>{amount(closing.expected_cash)}</dd></div>
+        <div><dt>Efectivo contado</dt><dd>{amount(closing.counted_cash)}</dd></div>
+        <div><dt>Diferencia de caja</dt><dd>{amount(closing.difference)}</dd></div>
+      </dl>
+      <div className="table-wrap"><table>
+        <caption>Totales por medio de pago</caption>
+        <thead><tr><th>Método</th><th className="number">Confirmado</th><th className="number">Pendiente</th>
+          <th className="number">Reembolsado</th><th className="number">Anulado</th></tr></thead>
+        <tbody>{closing.payment_totals.map((payment) => (
+          <tr key={payment.method}>
+            <td>{methods[payment.method]}</td>
+            <td className="number">{amount(payment.confirmed)}</td>
+            <td className="number">{amount(payment.pending)}</td>
+            <td className="number">{amount(payment.refunded)}</td>
+            <td className="number">{amount(payment.voided)}</td>
+          </tr>
+        ))}</tbody>
+      </table></div>
+    </section>
+  )
+}
+
+export function ShiftClosingsPage() {
+  const [filters, setFilters] = useState(emptyFilters)
+  const [query, setQuery] = useState({ ...emptyFilters, page: 1 })
+  const [history, setHistory] = useState<History>()
+  const [error, setError] = useState('')
+  const [selection, setSelection] = useState<number | null>(null)
+  const [closing, setClosing] = useState<Closing>()
+  const [detailError, setDetailError] = useState('')
+
+  useEffect(() => {
+    let current = true
+    const params = new URLSearchParams({ ...query, page: String(query.page) })
+    void api<History>('shift-closings/?' + params).then((result) => {
+      if (current) setHistory(result)
+    }).catch((failure) => { if (current) setError(message(failure)) })
+    return () => { current = false }
+  }, [query])
+
+  useEffect(() => {
+    if (selection === null) return
+    let current = true
+    void api<{ shift: Closing }>('shift-closings/' + selection + '/').then((result) => {
+      if (current) setClosing(result.shift)
+    }).catch((failure) => { if (current) setDetailError(message(failure)) })
+    return () => { current = false }
+  }, [selection])
+
+  function load(next: typeof query) {
+    setHistory(undefined)
+    setError('')
+    setQuery(next)
+  }
+
+  function search(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    load({ ...filters, cashier: filters.cashier.trim(), page: 1 })
+  }
+
+  function goBack() {
+    setSelection(null)
+    setClosing(undefined)
+    setDetailError('')
+  }
+
+  if (closing) return <ShiftClosingDocument closing={closing} cashier={closing.cashier_username} onClose={goBack} />
+  if (selection !== null) return <section className="panel">
+    {detailError ? <p className="alert" role="alert">{detailError}</p> : <p role="status">Cargando cierre…</p>}
+    <button type="button" onClick={goBack}>Volver al historial</button>
+  </section>
+
+  return (
+    <>
+      <form className="panel finance-filters" onSubmit={search}>
+        <label>Usuario del cajero<input type="search" maxLength={150} value={filters.cashier}
+          onChange={(event) => setFilters({ ...filters, cashier: event.target.value })} /></label>
+        <label>Desde<input type="date" value={filters.start} max={filters.end || undefined}
+          onChange={(event) => setFilters({ ...filters, start: event.target.value })} /></label>
+        <label>Hasta<input type="date" value={filters.end} min={filters.start || undefined}
+          onChange={(event) => setFilters({ ...filters, end: event.target.value })} /></label>
+        <button className="primary">Buscar</button>
+        <button type="button" onClick={() => { setFilters(emptyFilters); load({ ...emptyFilters, page: 1 }) }}>Limpiar</button>
+      </form>
+      <section className="panel" aria-busy={!history && !error}>
+        <h2>Historial de cierres</h2>
+        {error ? <><p className="alert" role="alert">{error}</p>
+          <button type="button" onClick={() => load({ ...query })}>Reintentar</button></>
+          : !history ? <p className="empty" role="status">Cargando cierres…</p>
+          : history.shifts.length ? <div className="table-wrap"><table>
+            <thead><tr><th>Turno</th><th>Fecha de cierre</th><th>Cajero</th>
+              <th className="number">Efectivo contado</th><th aria-label="Acciones" /></tr></thead>
+            <tbody>{history.shifts.map((shift) => <tr key={shift.id}>
+              <td>#{shift.id}</td><td>{time(shift.closed_at)}</td><td>{shift.cashier_username}</td>
+              <td className="number">{amount(shift.counted_cash)}</td>
+              <td><button type="button" aria-label={'Ver cierre de turno ' + shift.id}
+                onClick={() => setSelection(shift.id)}>Ver cierre</button></td>
+            </tr>)}</tbody>
+          </table></div> : <p className="empty">No hay cierres para los filtros seleccionados.</p>}
+        {(query.page > 1 || history?.has_next) && <nav className="document-actions" aria-label="Páginas de cierres">
+          <button type="button" disabled={!history || query.page === 1}
+            onClick={() => load({ ...query, page: query.page - 1 })}>Anterior</button>
+          <span>Página {query.page}</span>
+          <button type="button" disabled={!history?.has_next}
+            onClick={() => load({ ...query, page: query.page + 1 })}>Siguiente</button>
+        </nav>}
+      </section>
+    </>
+  )
+}

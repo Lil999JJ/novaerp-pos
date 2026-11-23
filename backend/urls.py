@@ -8,6 +8,8 @@ urlpatterns = [
     path("api/logout/", views.sign_out),
     path("api/products/", views.products),
     path("api/shift/", views.shift),
+    path("api/shift-closings/", views.shift_closings),
+    path("api/shift-closings/<int:shift_id>/", views.shift_closing_detail),
     path("api/sales/", views.sales),
     path("api/sales/<int:sale_id>/", views.sale_detail),
     path("api/sales/<int:sale_id>/returns/", returns.sale_returns),

@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { api, message } from './api'
+import { methods } from './payments'
 
-const methods = { cash: 'Efectivo', card: 'Tarjeta', deposit: 'Depósito', transfer: 'Transferencia' }
 const amount = new Intl.NumberFormat('es-DO', { style: 'currency', currency: 'DOP' })
 const dateTime = new Intl.DateTimeFormat('es-DO', {
   dateStyle: 'medium', timeStyle: 'short', timeZone: 'America/Santo_Domingo',

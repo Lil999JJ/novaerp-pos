@@ -12,11 +12,13 @@ import { BarcodeScanner } from './BarcodeScanner'
 import { findScannedProduct } from './barcode'
 import { SaleReturns } from './SaleReturns'
 import { SalesHistory } from './SalesHistory'
+import { ShiftClosingDocument, ShiftClosingsPage, type Shift } from './ShiftClosings'
+import { methods } from './payments'
 import './App.css'
 import './Register.css'
 
 type User = {
-  name: string; manage_inventory: boolean; sell: boolean; view_sales: boolean
+  name: string; manage_inventory: boolean; sell: boolean; view_sales: boolean; view_shift_closings: boolean
   view_customers: boolean; add_customer: boolean; change_customer: boolean
   view_quotes: boolean; add_quote: boolean
   view_suppliers: boolean; add_supplier: boolean; change_supplier: boolean
@@ -27,13 +29,6 @@ type User = {
 }
 type Session = { user: User | null; csrf: string }
 type Product = { id: number; sku: string; name: string; barcode: string | null; price: string; tax_rate: string; stock: number }
-type Shift = {
-  id: number; opened_at: string; closed_at: string | null
-  opening_cash: string; expected_cash: string; counted_cash: string | null; difference: string | null
-  sale_count: number; sales_total: string
-  refunded_total: string; refunded_cash: string; voided_total: string
-  payment_totals: { method: Payment['method']; confirmed: string; pending: string; refunded: string; voided: string }[]
-}
 type ShiftStatus = { shift: Shift | null; last_closed: Shift | null }
 type CartLine = { product: Product; quantity: number }
 type SaleSummary = { id: number; total: string; created_at: string }
@@ -45,13 +40,12 @@ type Receipt = SaleSummary & {
     pending: boolean; voided: boolean; cash_received: string | null; cash_change: string | null
   })[]
 }
-type Page = 'Caja' | 'Inventario' | 'Ventas' | 'Clientes' | 'Cotizaciones' | 'Compras' | 'Proveedores' | 'Conciliación' | 'Reportes'
+type Page = 'Caja' | 'Inventario' | 'Ventas' | 'Clientes' | 'Cotizaciones' | 'Compras' | 'Proveedores' | 'Conciliación' | 'Reportes' | 'Cierres de caja'
 type Checkout = {
   reference: string; payments: Payment[]; quote_id?: number; customer_id?: number
   items?: { product: number; quantity: number }[]
 }
 
-const methods = { cash: 'Efectivo', card: 'Tarjeta', deposit: 'Depósito', transfer: 'Transferencia' }
 const paymentIcons = { cash: Banknote, card: CreditCard, deposit: Landmark, transfer: Wallet }
 const currency = new Intl.NumberFormat('es-DO', { style: 'currency', currency: 'DOP' })
 const date = new Intl.DateTimeFormat('es-DO', { dateStyle: 'medium', timeStyle: 'short', timeZone: 'America/Santo_Domingo' })
@@ -335,6 +329,7 @@ function App() {
     ] },
     { title: 'Finanzas', items: [
       { label: 'Conciliación', icon: Landmark, visible: user.view_reconciliation },
+      { label: 'Cierres de caja', icon: Wallet, visible: user.view_shift_closings },
       { label: 'Reportes', icon: ChartNoAxesCombined, visible: user.view_sales },
     ] },
   ]
@@ -400,42 +395,7 @@ function App() {
             {shift && <button type="button" disabled={busy} onClick={() => setShowCloseShift(false)}>Cancelar</button>}
           </form>}
         </section>}
-        {page === 'Caja' && closing && (
-          <section className="panel shift-report" aria-labelledby="closing-title">
-            <header className="closing-heading">
-              <div>
-                <h2 id="closing-title">Cierre de turno #{closing.id}</h2>
-                <p>{date.format(new Date(closing.opened_at))} – {closing.closed_at && date.format(new Date(closing.closed_at))}</p>
-              </div>
-              <button className="print-action" onClick={() => window.print()}>Imprimir cierre</button>
-            </header>
-            <dl className="closing-totals">
-              <div><dt>Ventas registradas</dt><dd>{closing.sale_count} · {formatAmount(closing.sales_total)}</dd></div>
-              <div><dt>Reembolsos del turno</dt><dd>{formatAmount(closing.refunded_total)}</dd></div>
-              <div><dt>Reembolsos en efectivo</dt><dd>{formatAmount(closing.refunded_cash)}</dd></div>
-              <div><dt>Anulado sin reembolso</dt><dd>{formatAmount(closing.voided_total)}</dd></div>
-              <div><dt>Fondo inicial</dt><dd>{formatAmount(closing.opening_cash)}</dd></div>
-              <div><dt>Efectivo esperado</dt><dd>{formatAmount(closing.expected_cash)}</dd></div>
-              <div><dt>Efectivo contado</dt><dd>{formatAmount(closing.counted_cash ?? '0')}</dd></div>
-              <div><dt>Diferencia de caja</dt><dd>{formatAmount(closing.difference ?? '0')}</dd></div>
-            </dl>
-            <div className="table-wrap">
-              <table>
-                <caption>Totales por medio de pago</caption>
-                <thead><tr><th>Método</th><th className="number">Confirmado</th><th className="number">Pendiente</th><th className="number">Reembolsado</th><th className="number">Anulado</th></tr></thead>
-                <tbody>{closing.payment_totals.map((payment) => (
-                  <tr key={payment.method}>
-                    <td>{methods[payment.method]}</td>
-                    <td className="number">{formatAmount(payment.confirmed)}</td>
-                    <td className="number">{formatAmount(payment.pending)}</td>
-                    <td className="number">{formatAmount(payment.refunded)}</td>
-                    <td className="number">{formatAmount(payment.voided)}</td>
-                  </tr>
-                ))}</tbody>
-              </table>
-            </div>
-          </section>
-        )}
+        {page === 'Caja' && closing && <ShiftClosingDocument closing={closing} cashier={user.name} />}
         {page === 'Inventario' && user.manage_inventory && showProductForm && <form className="panel product-form" onSubmit={addProduct}>
           <h2>Registrar producto</h2>
           <div className="form-grid">
@@ -453,6 +413,7 @@ function App() {
         {page === 'Compras' && <PurchasesPage csrf={csrf} products={products}
           canCreate={user.add_purchase} canReceive={user.receive_purchase} onStockChange={refreshProducts} />}
         {page === 'Conciliación' && <ReconciliationPage csrf={csrf} canConfirm={user.confirm_payment} />}
+        {page === 'Cierres de caja' && user.view_shift_closings && <ShiftClosingsPage />}
         {page === 'Reportes' && <SalesReportPage />}
         {page === 'Cotizaciones' && <QuotesPage csrf={csrf} products={products}
           canAdd={user.add_quote && user.view_customers} canSell={user.sell && !hasItems && !attemptFailed && !busy}

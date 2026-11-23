@@ -4,7 +4,8 @@ from decimal import Decimal
 from io import StringIO
 from uuid import uuid4
 
-from django.contrib.auth.models import Permission, User
+from django.contrib.auth.models import Group, Permission, User
+from django.core.management import call_command
 from django.test import TestCase
 
 from .models import Payment, PaymentReconciliation, Sale, Shift
@@ -82,9 +83,37 @@ class FinanceTests(TestCase):
         self.assertEqual(self.confirm().status_code, 201)
         after = self.client.get("/api/shift/").json()["last_closed"]
         self.assertEqual(before, after)
+        self.grant("view_shift")
+        archived = self.client.get(f"/api/shift-closings/{self.shift.id}/").json()["shift"]
+        self.assertEqual(archived, {**before, "cashier_username": self.user.username})
         report = self.client.get("/api/reports/sales/").json()["totals"]
         self.assertEqual(Decimal(report["confirmed"]), Decimal("118.00"))
         self.assertEqual(Decimal(report["pending"]), Decimal("0.00"))
+
+    def test_shift_closing_history_filters_and_requires_supervision_permission(self):
+        other = User.objects.create_user("Otra-Caja")
+        midnight = datetime(2025, 5, 10, 4, tzinfo=timezone.utc)
+        closing = Shift.objects.create(cashier=other, opening_cash="100", counted_cash="100", closed_at=midnight)
+        Shift.objects.create(cashier=other, opening_cash="100", counted_cash="100",
+                             closed_at=midnight.replace(hour=3, minute=59))
+        newest = Shift.objects.create(cashier=other, opening_cash="200", counted_cash="200", closed_at=midnight)
+        path = "/api/shift-closings/"
+        filters = {"cashier": "otra", "start": "2025-05-10", "end": "2025-05-10"}
+
+        self.grant("add_sale", "view_sale")
+        self.assertFalse(self.client.get("/api/session/").json()["user"]["view_shift_closings"])
+        self.assertEqual(self.client.get(path, filters).status_code, 403)
+        self.assertEqual(self.client.get(f"{path}{closing.id}/").status_code, 403)
+
+        call_command("setup_roles", stdout=StringIO())
+        self.user.groups.add(Group.objects.get(name="Supervisión"))
+        self.assertTrue(self.client.get("/api/session/").json()["user"]["view_shift_closings"])
+        response = self.client.get(path, filters)
+        self.assertEqual(response.status_code, 200, response.json())
+        self.assertEqual([row["id"] for row in response.json()["shifts"]], [newest.id, closing.id])
+        self.assertEqual(self.client.get(path, {"cashier": "finanzas"}).json()["shifts"], [])
+        self.assertEqual(self.client.get(f"{path}{self.shift.id}/").status_code, 404)
+        self.assertEqual(self.client.get(path, {"page": "0"}).status_code, 400)
 
     def test_report_and_csv_use_sale_day_in_santo_domingo_and_count_mixed_sale_once(self):
         self.grant("view_sale")

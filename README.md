@@ -46,6 +46,12 @@ pnpm --dir frontend lint
 pnpm --dir frontend build
 ```
 
+## Cierres de caja
+
+En **Cierres de caja**, Supervisión puede filtrar los cierres por usuario del cajero
+y fecha de cierre en Santo Domingo, consultar el arqueo e imprimirlo. En una base
+existente, ejecuta `setup_roles` para habilitar el permiso del grupo Supervisión.
+
 ## Despliegue
 
 La arquitectura prevista usa Cloudflare Pages para React, Render para Django
