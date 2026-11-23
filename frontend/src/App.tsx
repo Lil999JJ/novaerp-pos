@@ -11,6 +11,7 @@ import { ReconciliationPage, SalesReportPage } from './Finance'
 import { BarcodeScanner } from './BarcodeScanner'
 import { findScannedProduct } from './barcode'
 import { SaleReturns } from './SaleReturns'
+import { SalesHistory } from './SalesHistory'
 import './App.css'
 import './Register.css'
 
@@ -63,7 +64,6 @@ function App() {
   const [page, setPage] = useState<Page>('Caja')
   const [products, setProducts] = useState<Product[]>([])
   const [catalogState, setCatalogState] = useState<'loading' | 'ready' | 'failed'>('loading')
-  const [sales, setSales] = useState<SaleSummary[]>([])
   const [shift, setShift] = useState<Shift | null>(null)
   const [closing, setClosing] = useState<Shift | null>(null)
   const [cart, setCart] = useState<CartLine[]>([])
@@ -124,10 +124,6 @@ function App() {
       }).catch((err) => setError(message(err)))
     }
   }, [user])
-  useEffect(() => {
-    if (page !== 'Ventas' || !user) return
-    void api<{ sales: SaleSummary[] }>('sales').then((data) => setSales(data.sales)).catch((err) => setError(message(err)))
-  }, [page, user])
   useEffect(() => {
     if (receipt) receiptHeading.current?.focus()
   }, [receipt])
@@ -368,7 +364,7 @@ function App() {
           <div className="account-user"><span aria-hidden="true">{initials}</span><strong>{user.name}</strong></div>
           <button disabled={busy || attemptFailed} aria-label="Cerrar sesión" title="Cerrar sesión" onClick={() => void perform(async () => {
             setSession(await api<Session>('logout', csrf, {}))
-            setCart([]); setProducts([]); setSales([]); setShift(null); setClosing(null)
+            setCart([]); setProducts([]); setShift(null); setClosing(null)
             setPayments([{ method: 'cash', amount: '', reference: '' }]); setReceipt(undefined)
             setCheckout(undefined); setQuery(''); setShowProductForm(false)
             setSaleCustomer(null); setCheckoutQuote(null)
@@ -461,17 +457,8 @@ function App() {
         {page === 'Cotizaciones' && <QuotesPage csrf={csrf} products={products}
           canAdd={user.add_quote && user.view_customers} canSell={user.sell && !hasItems && !attemptFailed && !busy}
           onConvert={loadQuote} />}
-        {page === 'Ventas' ? <section className="panel"><h2>Ventas recientes</h2>
-          {sales.length ? <div className="table-wrap"><table>
-            <thead><tr><th>Venta</th><th>Fecha</th><th className="number">Total</th><th aria-label="Acciones" /></tr></thead>
-            <tbody>{sales.map((sale) => <tr key={sale.id}>
-              <td>#{sale.id}</td><td>{date.format(new Date(sale.created_at))}</td>
-              <td className="number">{formatAmount(sale.total)}</td>
-              <td><button type="button" aria-label={'Ver ticket de venta ' + sale.id} disabled={busy} onClick={() => openReceipt(sale.id)}>Ver ticket</button></td>
-            </tr>)}</tbody>
-          </table></div>
-            : <p className="empty">Todavía no hay ventas registradas.</p>}
-        </section> : (page === 'Caja' || page === 'Inventario') && <div className={page === 'Caja' ? 'register' : undefined}>
+        {page === 'Ventas' ? <SalesHistory busy={busy} onOpenReceipt={openReceipt} />
+          : (page === 'Caja' || page === 'Inventario') && <div className={page === 'Caja' ? 'register' : undefined}>
           <section className={page === 'Caja' ? 'panel catalog register-catalog' : 'panel catalog'}>
             <header className="catalog-heading">
               <h2>{page === 'Caja' ? 'Catálogo de venta' : 'Inventario disponible'}</h2>

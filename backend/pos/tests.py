@@ -1,6 +1,6 @@
 import hashlib
 import json
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from uuid import uuid4
 
@@ -115,10 +115,43 @@ class CheckoutTests(TestCase):
         ))
         self.assertEqual(self.client.get(path).status_code, 404)
         self.assertEqual(self.client.get("/api/sales/").json()["sales"], [])
+        self.assertEqual(self.client.get("/api/sales/", {"q": ticket["sale"]["id"]}).json()["sales"], [])
         other.user_permissions.add(Permission.objects.get(
             content_type__app_label="pos", codename="view_sale",
         ))
         self.assertEqual(self.client.get(path).json(), ticket)
+
+    def test_history_pages_and_filters_using_santo_domingo_dates(self):
+        self.assertEqual(self.checkout().status_code, 201)
+        first = Sale.objects.get()
+        Sale.objects.filter(pk=first.pk).update(
+            customer_name="Tienda Sol", created_at=datetime(2026, 7, 2, 3, 59, tzinfo=UTC),
+        )
+        Sale.objects.bulk_create([
+            Sale(shift_id=first.shift_id, reference=uuid4(), fingerprint=first.fingerprint,
+                 subtotal=first.subtotal, tax=first.tax, total=first.total)
+            for _ in range(100)
+        ])
+        Sale.objects.exclude(pk=first.pk).update(created_at=datetime(2026, 7, 2, 4, 0, tzinfo=UTC))
+
+        recent = self.client.get("/api/sales/").json()
+        self.assertEqual(len(recent["sales"]), 100)
+        older = self.client.get("/api/sales/", {"before": recent["next_before"]}).json()
+        self.assertEqual([sale["id"] for sale in older["sales"]], [first.pk])
+        self.assertIsNone(older["next_before"])
+
+        for query in (f"#{first.pk}", "tienda sol"):
+            matches = self.client.get("/api/sales/", {"q": query}).json()
+            self.assertEqual([sale["id"] for sale in matches["sales"]], [first.pk])
+            self.assertEqual(matches["sales"][0]["customer_name"], "Tienda Sol")
+        july_first = self.client.get("/api/sales/", {"start": "2026-07-01", "end": "2026-07-01"}).json()
+        self.assertEqual([sale["id"] for sale in july_first["sales"]], [first.pk])
+        july_second = self.client.get("/api/sales/", {"start": "2026-07-02"}).json()
+        self.assertEqual(len(july_second["sales"]), 100)
+        self.assertIsNone(july_second["next_before"])
+        self.assertEqual(self.client.get("/api/sales/", {"q": "Tienda", "start": "2026-07-02"}).json()["sales"], [])
+        self.assertEqual(self.client.get("/api/sales/", {"start": "2026-07-02", "end": "2026-07-01"}).status_code, 400)
+        self.assertEqual(self.client.get("/api/sales/", {"before": str(2**63)}).status_code, 400)
 
     def test_closing_breaks_down_cash_and_pending_transfer_and_is_retrievable(self):
         self.assertEqual(self.checkout().status_code, 201)

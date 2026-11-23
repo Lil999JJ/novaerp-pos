@@ -1,7 +1,7 @@
 import hashlib
 import json
 import re
-from datetime import date
+from datetime import date, datetime, time, timedelta
 from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 from functools import wraps
 from typing import NamedTuple
@@ -488,14 +488,53 @@ def quote_detail(request, quote_id):
     return JsonResponse({"quote": quote_data(quote)})
 
 
+def sale_history(request):
+    sales_query = sales_visible_to(request.user)
+    if sales_query is None:
+        return error("No tienes permiso de ventas.", 403)
+
+    params = request.GET
+    try:
+        start = date.fromisoformat(params["start"]) if params.get("start") else None
+        end = date.fromisoformat(params["end"]) if params.get("end") else None
+    except ValueError:
+        return error("Selecciona fechas válidas para el historial.")
+    if start and end and start > end:
+        return error("La fecha Desde debe ser anterior o igual a la fecha Hasta.")
+    local_zone = timezone.get_default_timezone()
+    if start:
+        sales_query = sales_query.filter(created_at__gte=datetime.combine(start, time.min, local_zone))
+    if end and end < date.max:
+        sales_query = sales_query.filter(
+            created_at__lt=datetime.combine(end + timedelta(days=1), time.min, local_zone),
+        )
+
+    search = string(params.get("q", ""), 140)
+    if "\x00" in search:
+        return error("Escribe un ticket o un nombre de cliente válido.")
+    if search:
+        match = Q(customer_name__icontains=search)
+        ticket = search.removeprefix("#")
+        if re.fullmatch(r"[0-9]{1,19}", ticket) and int(ticket) <= 2**63 - 1:
+            match |= Q(pk=int(ticket))
+        sales_query = sales_query.filter(match)
+
+    before = params.get("before")
+    if before is not None:
+        if not re.fullmatch(r"[0-9]{1,19}", before) or not 1 <= int(before) <= 2**63 - 1:
+            return error("La página solicitada no es válida.")
+        sales_query = sales_query.filter(pk__lt=int(before))
+
+    page_size = 100
+    rows = list(sales_query.order_by("-pk").values("id", "created_at", "total", "customer_name")[:page_size + 1])
+    next_before = str(rows[page_size - 1]["id"]) if len(rows) > page_size else None
+    return JsonResponse({"sales": rows[:page_size], "next_before": next_before})
+
+
 @endpoint("GET", "POST")
 def sales(request):
     if request.method == "GET":
-        sales_query = sales_visible_to(request.user)
-        if sales_query is None:
-            return error("No tienes permiso de ventas.", 403)
-        rows = sales_query.order_by("-id").values("id", "created_at", "total")[:100]
-        return JsonResponse({"sales": list(rows)})
+        return sale_history(request)
     if not request.user.has_perm("pos.add_sale"):
         return error("No tienes permiso de caja.", 403)
     data = body(request)
