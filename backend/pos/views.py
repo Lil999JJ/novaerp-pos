@@ -12,7 +12,7 @@ from django.core.cache import cache
 from django.core.exceptions import RequestDataTooBig, ValidationError
 from django.core.validators import validate_email
 from django.db import IntegrityError, transaction
-from django.db.models import Count, F, Q, Sum
+from django.db.models import BooleanField, Case, Count, F, Q, Sum, Value, When
 from django.http import JsonResponse
 from django.middleware.csrf import get_token
 from django.utils import timezone
@@ -95,6 +95,8 @@ def user_data(user):
         "add_purchase": user.has_perms(("pos.add_purchaseorder", "pos.view_supplier")),
         "receive_purchase": user.has_perm("pos.add_purchasereceipt"),
         "view_movements": user.has_perm("pos.view_stockmovement"),
+        "view_reconciliation": user.has_perm("pos.view_paymentreconciliation"),
+        "confirm_payment": user.has_perm("pos.add_paymentreconciliation"),
     }
 
 
@@ -174,10 +176,16 @@ def products(request):
 def shift_data(current):
     if current is None:
         return None
+    pending = Q(pending=True)
+    if current.closed_at:
+        pending |= Q(reconciliation__confirmed_at__gt=current.closed_at)
     payments = {
-        (row["method"], row["pending"]): row["total"]
-        for row in Payment.objects.filter(sale__shift=current)
-        .values("method", "pending").annotate(total=Sum("amount"))
+        (row["method"], row["pending_at_cutoff"]): row["total"]
+        for row in Payment.objects.filter(sale__shift=current).annotate(
+            pending_at_cutoff=Case(
+                When(pending, then=Value(True)), default=Value(False), output_field=BooleanField(),
+            ),
+        ).values("method", "pending_at_cutoff").annotate(total=Sum("amount"))
     }
     payment_totals = [
         {

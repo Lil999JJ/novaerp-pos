@@ -108,6 +108,26 @@ class Payment(models.Model):
     reference = models.CharField(max_length=80, blank=True)
     pending = models.BooleanField(default=False)
 
+    class Meta:
+        indexes = [
+            models.Index(fields=["-id"], condition=Q(pending=True), name="pending_payment_queue"),
+        ]
+
+
+class PaymentReconciliation(models.Model):
+    payment = models.OneToOneField(
+        Payment, on_delete=models.PROTECT, related_name="reconciliation",
+    )
+    confirmed_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT)
+    confirmed_at = models.DateTimeField(auto_now_add=True)
+    bank_account = models.CharField(max_length=100)
+    bank_reference = models.CharField(max_length=80)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(fields=["bank_account", "bank_reference"], name="unique_bank_reference"),
+        ]
+
 
 class Supplier(models.Model):
     name = models.CharField(max_length=140)

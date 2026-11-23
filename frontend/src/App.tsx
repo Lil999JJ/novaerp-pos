@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from 
 import { api as request, ApiError, message } from './api'
 import { CustomerPicker, CustomersPage, QuotesPage, type Customer, type Quote } from './Commerce'
 import { PurchasesPage, StockMovements } from './Purchases'
+import { ReconciliationPage, SalesReportPage } from './Finance'
 import './App.css'
 
 type User = {
@@ -10,6 +11,7 @@ type User = {
   view_quotes: boolean; add_quote: boolean
   view_suppliers: boolean; add_supplier: boolean; change_supplier: boolean
   view_purchases: boolean; add_purchase: boolean; receive_purchase: boolean; view_movements: boolean
+  view_reconciliation: boolean; confirm_payment: boolean
 }
 type Session = { user: User | null; csrf: string }
 type Product = { id: number; sku: string; name: string; barcode: string | null; price: string; tax_rate: string; stock: number }
@@ -28,7 +30,7 @@ type Receipt = SaleSummary & {
   lines: { name: string; quantity: number; unit_price: string }[]
   payments: (Payment & { pending: boolean })[]
 }
-type Page = 'Caja' | 'Inventario' | 'Ventas' | 'Clientes' | 'Cotizaciones' | 'Compras' | 'Proveedores'
+type Page = 'Caja' | 'Inventario' | 'Ventas' | 'Clientes' | 'Cotizaciones' | 'Compras' | 'Proveedores' | 'Conciliación' | 'Reportes'
 type Checkout = {
   reference: string; payments: Payment[]; quote_id?: number; customer_id?: number
   items?: { product: number; quantity: number }[]
@@ -266,6 +268,8 @@ function App() {
           {user.view_suppliers && <button aria-current={page === 'Proveedores' ? 'page' : undefined} onClick={() => navigate('Proveedores')}>Proveedores</button>}
           {user.view_purchases && <button aria-current={page === 'Compras' ? 'page' : undefined} onClick={() => navigate('Compras')}>Compras</button>}
           {(user.sell || user.view_sales) && <button aria-current={page === 'Ventas' ? 'page' : undefined} onClick={() => navigate('Ventas')}>Ventas</button>}
+          {user.view_reconciliation && <button aria-current={page === 'Conciliación' ? 'page' : undefined} onClick={() => navigate('Conciliación')}>Conciliación</button>}
+          {user.view_sales && <button aria-current={page === 'Reportes' ? 'page' : undefined} onClick={() => navigate('Reportes')}>Reportes</button>}
         </nav>
         <div className="account">
           <strong>{user.name}</strong>
@@ -343,6 +347,8 @@ function App() {
         {page === 'Proveedores' && <CustomersPage directory="suppliers" csrf={csrf} canAdd={user.add_supplier} canEdit={user.change_supplier} />}
         {page === 'Compras' && <PurchasesPage csrf={csrf} products={products}
           canCreate={user.add_purchase} canReceive={user.receive_purchase} onStockChange={refreshProducts} />}
+        {page === 'Conciliación' && <ReconciliationPage csrf={csrf} canConfirm={user.confirm_payment} />}
+        {page === 'Reportes' && <SalesReportPage />}
         {page === 'Cotizaciones' && <QuotesPage csrf={csrf} products={products}
           canAdd={user.add_quote && user.view_customers} canSell={user.sell && !hasItems && !attemptFailed && !busy}
           onConvert={loadQuote} />}

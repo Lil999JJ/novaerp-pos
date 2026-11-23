@@ -1,0 +1,216 @@
+import { useEffect, useRef, useState, type FormEvent } from 'react'
+import { api, message } from './api'
+
+const methods = { cash: 'Efectivo', card: 'Tarjeta', deposit: 'Depósito', transfer: 'Transferencia' }
+const amount = new Intl.NumberFormat('es-DO', { style: 'currency', currency: 'DOP' })
+const dateTime = new Intl.DateTimeFormat('es-DO', {
+  dateStyle: 'medium', timeStyle: 'short', timeZone: 'America/Santo_Domingo',
+})
+const dayFormat = new Intl.DateTimeFormat('es-DO', { dateStyle: 'medium', timeZone: 'UTC' })
+const formatAmount = (value: string) => amount.format(Number(value))
+const formatDate = (value: string) => dateTime.format(new Date(value))
+const formatDay = (value: string) => dayFormat.format(new Date(value))
+
+type Status = 'pending' | 'confirmed'
+type BankPayment = {
+  id: number; sale_id: number; method: 'deposit' | 'transfer'; amount: string; reference: string
+  sold_at: string; customer_name: string; bank_account: string | null; bank_reference: string | null
+  confirmed_at: string | null; confirmed_by: string | null
+}
+type Range = { start: string; end: string }
+type Totals = {
+  count: number; subtotal: string; tax: string; total: string; confirmed: string; pending: string
+}
+type Report = Range & {
+  days: (Totals & { date: string })[]
+  totals: Totals
+  methods: { method: keyof typeof methods; confirmed: string; pending: string }[]
+}
+
+export function ReconciliationPage({ csrf, canConfirm }: { csrf?: string; canConfirm: boolean }) {
+  const [status, setStatus] = useState<Status>('pending')
+  const [search, setSearch] = useState('')
+  const [query, setQuery] = useState('')
+  const [revision, setRevision] = useState(0)
+  const [result, setResult] = useState<{ key: string; payments: BankPayment[] }>()
+  const [selected, setSelected] = useState<BankPayment>()
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  const [notice, setNotice] = useState('')
+  const formTitle = useRef<HTMLHeadingElement>(null)
+  const filters = new URLSearchParams({ status, q: query }).toString()
+  const payments = result?.key === filters ? result.payments : undefined
+
+  useEffect(() => {
+    let current = true
+    void api<{ payments: BankPayment[] }>('reconciliation/?' + filters)
+      .then((data) => { if (current) setResult({ key: filters, payments: data.payments }) })
+      .catch((failure) => { if (current) setError(message(failure)) })
+    return () => { current = false }
+  }, [filters, revision])
+  useEffect(() => { if (selected) formTitle.current?.focus() }, [selected])
+
+  function searchPayments(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    setSelected(undefined)
+    setNotice('')
+    setError('')
+    setQuery(search.trim())
+    setRevision((value) => value + 1)
+  }
+
+  function confirm(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    if (!selected) return
+    const data = Object.fromEntries(new FormData(event.currentTarget))
+    setBusy(true)
+    setError('')
+    setNotice('')
+    void api('reconciliation/' + selected.id + '/', csrf, data)
+      .then(() => {
+        setResult((current) => current && {
+          ...current, payments: current.payments.filter((payment) => payment.id !== selected.id),
+        })
+        setSelected(undefined)
+        setNotice('Pago conciliado.')
+        setRevision((value) => value + 1)
+      })
+      .catch((failure) => setError(message(failure)))
+      .finally(() => setBusy(false))
+  }
+
+  return (
+    <>
+      {error && <p className="alert" role="alert">{error}</p>}
+      {notice && <p className="notice" role="status">{notice}</p>}
+      {selected && <form className="panel" onSubmit={confirm} key={selected.id}>
+        <h2 tabIndex={-1} ref={formTitle}>Conciliar pago de la venta #{selected.sale_id}</h2>
+        <p className="finance-context">{methods[selected.method]} · {formatAmount(selected.amount)}
+          {selected.reference && ' · Referencia de caja ' + selected.reference}</p>
+        <div className="form-grid">
+          <label>Alias de la cuenta de destino<input name="bank_account" maxLength={100} required /></label>
+          <label>Referencia del banco<input name="bank_reference" maxLength={80} required /></label>
+          <label>Monto acreditado<input name="amount" type="number" min="0.01" step="0.01" required /></label>
+        </div>
+        <div className="document-actions">
+          <button className="primary" disabled={busy}>Confirmar abono</button>
+          <button type="button" disabled={busy} onClick={() => { setSelected(undefined); setError('') }}>Cancelar</button>
+        </div>
+      </form>}
+      <section className="panel">
+        <h2>Depósitos y transferencias</h2>
+        <form className="finance-filters" onSubmit={searchPayments}>
+          <label>Estado<select value={status} disabled={busy} onChange={(event) => {
+            setSelected(undefined); setError(''); setNotice('')
+            setStatus(event.target.value as Status)
+          }}>
+            <option value="pending">Pendientes</option><option value="confirmed">Conciliados</option>
+          </select></label>
+          <label>Buscar pagos<input maxLength={80} value={search}
+            onChange={(event) => setSearch(event.target.value)} placeholder="Referencia o número de venta" /></label>
+          <button disabled={busy}>Buscar</button>
+        </form>
+        {payments?.length ? <div className="table-wrap"><table>
+          <thead><tr><th>Venta</th><th>Método</th><th>Referencia de caja</th><th className="number">Monto</th>
+            {status === 'confirmed' ? <th>Conciliación</th> : canConfirm && <th aria-label="Acciones" />}</tr></thead>
+          <tbody>{payments.map((payment) => (
+            <tr key={payment.id}>
+              <td>#{payment.sale_id}<small>{formatDate(payment.sold_at)}{payment.customer_name && ' · ' + payment.customer_name}</small></td>
+              <td>{methods[payment.method]}</td><td>{payment.reference || '—'}</td>
+              <td className="number">{formatAmount(payment.amount)}</td>
+              {status === 'confirmed' ? <td>
+                {payment.bank_account} · {payment.bank_reference}
+                {payment.confirmed_at && <small>{formatDate(payment.confirmed_at)} · {payment.confirmed_by}</small>}
+              </td> : canConfirm && <td><button type="button" disabled={busy}
+                aria-label={'Conciliar pago ' + payment.id + ' de venta ' + payment.sale_id}
+                onClick={() => { setSelected(payment); setError(''); setNotice('') }}>Conciliar</button></td>}
+            </tr>
+          ))}</tbody>
+        </table></div> : !error && <p className="empty">{
+          payments ? 'No hay pagos con estos filtros.' : 'Cargando pagos…'
+        }</p>}
+      </section>
+    </>
+  )
+}
+
+export function SalesReportPage() {
+  const [report, setReport] = useState<Report>()
+  const [range, setRange] = useState<Range>({ start: '', end: '' })
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+
+  useEffect(() => {
+    let current = true
+    void api<Report>('reports/sales/').then((data) => {
+      if (current) {
+        setReport(data)
+        setRange({ start: data.start, end: data.end })
+      }
+    }).catch((failure) => { if (current) setError(message(failure)) })
+    return () => { current = false }
+  }, [])
+
+  function update(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    setBusy(true)
+    setError('')
+    const params = new URLSearchParams(range)
+    void api<Report>('reports/sales/?' + params.toString())
+      .then(setReport)
+      .catch((failure) => setError(message(failure)))
+      .finally(() => setBusy(false))
+  }
+
+  const exportUrl = report && '/api/reports/sales/?' + new URLSearchParams({
+    start: report.start, end: report.end, format: 'csv',
+  }).toString()
+  return (
+    <>
+      {error && <p className="alert" role="alert">{error}</p>}
+      <form className="panel finance-filters" onSubmit={update}>
+        <label>Desde<input type="date" value={range.start} required
+          onChange={(event) => setRange({ ...range, start: event.target.value })} /></label>
+        <label>Hasta<input type="date" value={range.end} required
+          onChange={(event) => setRange({ ...range, end: event.target.value })} /></label>
+        <button className="primary" disabled={busy}>Consultar</button>
+      </form>
+      {report ? <section className="panel sales-report">
+        <header className="section-actions">
+          <div><h2>Ventas diarias</h2><p>{formatDay(report.start)} – {formatDay(report.end)}</p></div>
+          <div className="document-actions print-action">
+            <a className="button-link" href={exportUrl}>Descargar CSV</a>
+            <button type="button" onClick={() => window.print()}>Imprimir reporte</button>
+          </div>
+        </header>
+        <dl className="closing-totals">
+          <div><dt>Ventas registradas</dt><dd>{report.totals.count}</dd></div>
+          <div><dt>Total vendido</dt><dd>{formatAmount(report.totals.total)}</dd></div>
+          <div><dt>ITBIS</dt><dd>{formatAmount(report.totals.tax)}</dd></div>
+          <div><dt>Pagos confirmados</dt><dd>{formatAmount(report.totals.confirmed)}</dd></div>
+          <div><dt>Pagos pendientes</dt><dd>{formatAmount(report.totals.pending)}</dd></div>
+        </dl>
+        {report.days.length > 0 ? <div className="table-wrap"><table>
+          <thead><tr><th>Fecha de venta</th><th className="number">Ventas</th><th className="number">Subtotal</th>
+            <th className="number">ITBIS</th><th className="number">Total</th>
+            <th className="number">Confirmado</th><th className="number">Pendiente</th></tr></thead>
+          <tbody>{report.days.map((day) => <tr key={day.date}>
+            <td>{formatDay(day.date)}</td><td className="number">{day.count}</td>
+            <td className="number">{formatAmount(day.subtotal)}</td><td className="number">{formatAmount(day.tax)}</td>
+            <td className="number">{formatAmount(day.total)}</td><td className="number">{formatAmount(day.confirmed)}</td>
+            <td className="number">{formatAmount(day.pending)}</td>
+          </tr>)}</tbody>
+        </table></div> : <p className="empty">No hay ventas en el período seleccionado.</p>}
+        <div className="table-wrap"><table className="payment-breakdown">
+          <caption>Totales por medio de pago</caption>
+          <thead><tr><th>Método</th><th className="number">Confirmado</th><th className="number">Pendiente</th></tr></thead>
+          <tbody>{report.methods.map((row) => <tr key={row.method}>
+            <td>{methods[row.method]}</td>
+            <td className="number">{formatAmount(row.confirmed)}</td>
+            <td className="number">{formatAmount(row.pending)}</td>
+          </tr>)}</tbody>
+        </table></div>
+      </section> : !error && <p className="empty">Cargando reporte…</p>}
+    </>
+  )
+}

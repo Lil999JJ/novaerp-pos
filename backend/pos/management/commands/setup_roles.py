@@ -10,16 +10,18 @@ class Command(BaseCommand):
     def handle(self, *args, **options):
         purchasing = ["view_purchaseorder", "view_stockmovement"]
         purchasing_write = ["view_supplier", "add_purchaseorder", "add_supplier", "change_supplier"]
+        finance = ["view_sale", "view_paymentreconciliation"]
         roles = {
             "Caja": ["add_sale", "view_customer", "add_customer", "view_quote", "add_quote"],
             "Inventario": ["add_product", "add_purchasereceipt", *purchasing],
             "Compras": [*purchasing, *purchasing_write],
+            "Finanzas": [*finance, "add_paymentreconciliation"],
             "Supervisión": [
                 "add_sale", "add_product", "view_sale", "view_customer", "add_customer",
                 "change_customer", "view_quote", "add_quote", "add_purchasereceipt",
-                *purchasing, *purchasing_write,
+                "view_paymentreconciliation", *purchasing, *purchasing_write,
             ],
-            "Auditoría": ["view_sale", "view_quote", *purchasing],
+            "Auditoría": [*finance, "view_quote", *purchasing],
         }
         for name, permissions in roles.items():
             group, _ = Group.objects.get_or_create(name=name)

@@ -80,6 +80,14 @@ legend { padding: 0; margin-bottom: 6px; font-weight: 700; }
 .receipt-history ul { margin: 0; padding-left: 20px; }
 .receipt-history li { margin-bottom: 6px; }
 .receipt-history small { display: block; margin-top: 2px; }
+.finance-context { margin-top: 6px; }
+.finance-filters { display: flex; align-items: end; flex-wrap: wrap; gap: 12px; margin-block: 12px; }
+.finance-filters label { min-width: min(160px, 100%); }
+.payment-breakdown { margin-top: 18px; }
+.payment-breakdown caption { text-align: left; font-weight: 650; }
+.button-link { display: inline-flex; align-items: center; border: 1px solid #b9cac4; border-radius: 7px; color: #174039; font-weight: 650; min-height: 39px; padding: 7px 12px; text-decoration: none; }
+.button-link:hover { border-color: #408275; }
+.button-link:focus-visible { outline: 2px solid #218279; outline-offset: 3px; }
 .login { min-height: 100vh; display: grid; grid-template-columns: minmax(200px, 34vw) minmax(0, 1fr); }
 .login-brand { color: #eef7f3; background: #113431; align-items: flex-start; padding: 40px; }
 .login-form { align-self: center; justify-self: center; width: min(calc(100% - 32px), 360px); display: grid; gap: 16px; padding: 28px 0; }
@@ -106,9 +114,9 @@ legend { padding: 0; margin-bottom: 6px; font-weight: 700; }
 @media print {
   .shell { display: block; }
   .sidebar, .workspace:has(.receipt) > :not(.receipt),
-  .workspace:not(:has(.receipt)) > :not(.shift-report, .quote-document),
+  .workspace:not(:has(.receipt)) > :not(.shift-report, .quote-document, .sales-report),
   .receipt-actions, .print-action { display: none; }
-  .workspace, .receipt, .shift-report, .quote-document { padding: 0; margin: 0; border: 0; }
+  .workspace, .receipt, .shift-report, .quote-document, .sales-report { padding: 0; margin: 0; border: 0; }
   .receipt { width: 54mm; font-size: 10pt; color: #000; }
-  .shift-report, .quote-document { color: #000; }
+  .shift-report, .quote-document, .sales-report { color: #000; }
 }

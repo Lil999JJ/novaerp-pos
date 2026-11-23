@@ -56,7 +56,11 @@ proxy HTTPS de esa ruta hacia Render antes de desplegar. Conserva las
 credenciales en el entorno del backend.
 
 El catálogo es compartido y los turnos son por cajero. Depósitos y
-transferencias se registran como pendientes de verificación.
+transferencias entran como pendientes. Finanzas puede confirmarlos en
+**Conciliación** después de comprobar el monto acreditado y la referencia
+bancaria. El cierre de turno conserva el estado de los pagos al momento de
+cerrar. **Reportes** agrupa las ventas por fecha de Santo Domingo, muestra el
+estado actual de sus pagos y permite imprimir o descargar el resumen en CSV.
 
 En **Clientes** puedes registrar y buscar personas o empresas. Supervisión
 también puede editar sus fichas. En **Cotizaciones** puedes preparar una oferta
@@ -73,4 +77,4 @@ las entradas por recepción y las salidas por venta, con su origen y saldo.
 Al migrar una base existente, el historial comienza con el saldo que tenga
 cada producto en ese momento.
 
-Conciliación, sucursales, MFA, cámara e IA quedan para entregas posteriores.
+Sucursales, MFA, cámara e IA quedan para entregas posteriores.
