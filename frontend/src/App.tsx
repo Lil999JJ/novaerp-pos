@@ -1,0 +1,315 @@
+import { useEffect, useState, type FormEvent, type KeyboardEvent } from 'react'
+import './App.css'
+
+type User = { name: string; manage_inventory: boolean; sell: boolean; view_sales: boolean }
+type Session = { user: User | null; csrf: string }
+type Product = { id: number; sku: string; name: string; barcode: string | null; price: string; tax_rate: string; stock: number }
+type Shift = { opening_cash: string; expected_cash: string; difference: string | null }
+type CartLine = { product: Product; quantity: number }
+type SaleSummary = { id: number; total: string; created_at: string }
+type Receipt = SaleSummary & { subtotal: string; tax: string; lines: { name: string; quantity: number; unit_price: string }[] }
+type Payment = { method: keyof typeof methods; amount: string; reference: string }
+type Page = 'Caja' | 'Inventario' | 'Ventas'
+
+const methods = { cash: 'Efectivo', card: 'Tarjeta', deposit: 'Depósito', transfer: 'Transferencia' }
+const currency = new Intl.NumberFormat('es-DO', { style: 'currency', currency: 'DOP' })
+const date = new Intl.DateTimeFormat('es-DO', { dateStyle: 'medium', timeStyle: 'short', timeZone: 'America/Santo_Domingo' })
+const message = (error: unknown) => error instanceof Error ? error.message : 'La operación no pudo completarse.'
+
+class ApiError extends Error {
+  readonly status: number
+  constructor(message: string, status: number) {
+    super(message)
+    this.status = status
+  }
+}
+
+async function api<T>(path: string, csrf?: string, payload?: unknown): Promise<T> {
+  const response = await fetch('/api/' + path + '/', payload === undefined ? {} : {
+    method: 'POST', headers: { 'Content-Type': 'application/json', 'X-CSRFToken': csrf ?? '' },
+    body: JSON.stringify(payload),
+  })
+  const result = await response.json().catch(() => ({}))
+  if (!response.ok) throw new ApiError(result.error ?? 'El servidor no está disponible. Intenta de nuevo.', response.status)
+  return result as T
+}
+
+function App() {
+  const [session, setSession] = useState<Session>()
+  const [page, setPage] = useState<Page>('Caja')
+  const [products, setProducts] = useState<Product[]>([])
+  const [sales, setSales] = useState<SaleSummary[]>([])
+  const [shift, setShift] = useState<Shift | null>(null)
+  const [closing, setClosing] = useState<Shift | null>(null)
+  const [cart, setCart] = useState<CartLine[]>([])
+  const [query, setQuery] = useState('')
+  const [payments, setPayments] = useState<Payment[]>([{ method: 'cash', amount: '', reference: '' }])
+  const [checkout, setCheckout] = useState<{ reference: string; items: { product: number; quantity: number }[]; payments: Payment[] }>()
+  const [attemptFailed, setAttemptFailed] = useState(false)
+  const [receipt, setReceipt] = useState<Receipt>()
+  const [error, setError] = useState('')
+  const [notice, setNotice] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [showProductForm, setShowProductForm] = useState(false)
+  const user = session?.user
+  const csrf = session?.csrf
+
+  useEffect(() => {
+    void api<Session>('session').then((data) => {
+      if (data.user && !data.user.sell) setPage('Inventario')
+      setSession(data)
+    }).catch((err) => setError(message(err)))
+  }, [])
+  useEffect(() => {
+    if (!user) return
+    void api<{ products: Product[] }>('products').then((data) => setProducts(data.products)).catch((err) => setError(message(err)))
+    if (user.sell) {
+      void api<{ shift: Shift | null }>('shift').then((data) => setShift(data.shift)).catch((err) => setError(message(err)))
+    }
+  }, [user])
+  useEffect(() => {
+    if (page !== 'Ventas' || !user) return
+    void api<{ sales: SaleSummary[] }>('sales').then((data) => setSales(data.sales)).catch((err) => setError(message(err)))
+  }, [page, user])
+
+  const filtered = products.filter((product) =>
+    [product.name, product.sku, product.barcode].some((value) => value?.toLowerCase().includes(query.trim().toLowerCase())),
+  )
+  const subtotal = cart.reduce((sum, { product, quantity }) => sum + Math.round(Number(product.price) * 100) * quantity, 0)
+  const taxes = cart.reduce((sum, { product, quantity }) => {
+    const net = Math.round(Number(product.price) * 100) * quantity
+    return sum + Number((BigInt(net) * BigInt(Math.round(Number(product.tax_rate) * 100)) + 5000n) / 10000n)
+  }, 0)
+  const total = (subtotal + taxes) / 100
+
+  async function perform(work: () => Promise<void>) {
+    setBusy(true)
+    setError('')
+    setNotice('')
+    try { await work() } catch (err) { setError(message(err)) } finally { setBusy(false) }
+  }
+
+  function signIn(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    const data = Object.fromEntries(new FormData(event.currentTarget))
+    void perform(async () => {
+      const result = await api<Session>('login', csrf, data)
+      setPage(result.user?.sell ? 'Caja' : 'Inventario')
+      setSession(result)
+    })
+  }
+
+  function changeQuantity(product: Product, delta: number) {
+    setCart((current) => {
+      const quantity = Math.min((current.find((item) => item.product.id === product.id)?.quantity ?? 0) + delta, product.stock)
+      const next = current.filter((item) => item.product.id !== product.id)
+      if (quantity > 0) next.push({ product, quantity })
+      return next.sort((left, right) => left.product.id - right.product.id)
+    })
+    setCheckout(undefined)
+  }
+
+  function scan(event: KeyboardEvent<HTMLInputElement>) {
+    if (event.key !== 'Enter' || page !== 'Caja' || !shift || busy || attemptFailed) return
+    const code = query.trim()
+    const found = products.find((product) => product.barcode === code || product.sku === code)
+    if (found && found.stock > 0) {
+      changeQuantity(found, 1)
+      setQuery('')
+    }
+  }
+
+  function changeShift(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    const amount = new FormData(event.currentTarget).get('amount')
+    const action = shift ? 'close' : 'open'
+    void perform(async () => {
+      const data = await api<{ shift: Shift }>('shift', csrf, { amount, action })
+      setShift(action === 'open' ? data.shift : null)
+      setClosing(action === 'close' ? data.shift : null)
+      if (action === 'close') setCart([])
+    })
+  }
+
+  function addProduct(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    const data = Object.fromEntries(new FormData(event.currentTarget))
+    void perform(async () => {
+      await api('products', csrf, { ...data, stock: Number(data.stock) })
+      setShowProductForm(false)
+      setNotice('Producto registrado.')
+      setProducts((await api<{ products: Product[] }>('products')).products)
+    })
+  }
+
+  function registerSale() {
+    const submission = checkout ?? {
+      reference: crypto.randomUUID(),
+      items: cart.map(({ product, quantity }) => ({ product: product.id, quantity })),
+      payments: payments.map((payment, index) => ({
+        ...payment, amount: payment.amount || (index === 0 && payments.length === 1 ? total.toFixed(2) : ''),
+      })),
+    }
+    setCheckout(submission)
+    void perform(async () => {
+      let result: { sale: Receipt }
+      try {
+        result = await api<{ sale: Receipt }>('sales', csrf, submission)
+      } catch (err) {
+        if (err instanceof ApiError && err.status < 500 && !attemptFailed) {
+          setCheckout(undefined)
+        } else {
+          setAttemptFailed(true)
+        }
+        throw err
+      }
+      setAttemptFailed(false)
+      setCheckout(undefined)
+      setReceipt(result.sale)
+      setCart([])
+      setPayments([{ method: 'cash', amount: '', reference: '' }])
+      const [catalog, current] = await Promise.all([
+        api<{ products: Product[] }>('products'), api<{ shift: Shift | null }>('shift'),
+      ])
+      setProducts(catalog.products)
+      setShift(current.shift)
+    })
+  }
+
+  function updatePayment(index: number, values: Partial<Payment>) {
+    setPayments((current) => current.map((entry, position) => position === index ? { ...entry, ...values } : entry))
+  }
+
+  function navigate(nextPage: Page) {
+    setQuery('')
+    setError('')
+    setNotice('')
+    setPage(nextPage)
+  }
+
+  if (!user) return (
+    <main className="login">
+      <div className="login-brand"><span className="brand-mark">N</span> NovaERP</div>
+      <form className="login-form" onSubmit={signIn}>
+        <h1>Inicia sesión</h1>
+        <p>Accede a tu espacio de trabajo.</p>
+        <label>Usuario<input name="username" autoComplete="username" required autoFocus /></label>
+        <label>Contraseña<input name="password" type="password" autoComplete="current-password" required /></label>
+        {error && <p className="alert" role="alert">{error}</p>}
+        <button className="primary" disabled={busy || !session}>Entrar</button>
+        {!session && error && <button type="button" onClick={() => window.location.reload()}>Recargar</button>}
+      </form>
+    </main>
+  )
+
+  return (
+    <div className="shell">
+      <aside className="sidebar">
+        <div className="brand"><span className="brand-mark">N</span> NovaERP</div>
+        <nav aria-label="Módulos">
+          {user.sell && <button aria-current={page === 'Caja' ? 'page' : undefined} onClick={() => navigate('Caja')}>Caja</button>}
+          <button aria-current={page === 'Inventario' ? 'page' : undefined} onClick={() => navigate('Inventario')}>Inventario</button>
+          {(user.sell || user.view_sales) && <button aria-current={page === 'Ventas' ? 'page' : undefined} onClick={() => navigate('Ventas')}>Ventas</button>}
+        </nav>
+        <div className="account">
+          <strong>{user.name}</strong>
+          <button disabled={busy || attemptFailed} onClick={() => void perform(async () => {
+            setSession(await api<Session>('logout', csrf, {}))
+            setCart([]); setProducts([]); setSales([]); setShift(null); setClosing(null)
+            setPayments([{ method: 'cash', amount: '', reference: '' }]); setReceipt(undefined)
+            setCheckout(undefined); setQuery(''); setShowProductForm(false)
+          })}>Cerrar sesión</button>
+        </div>
+      </aside>
+      <main className="workspace">
+        <header className="heading">
+          <div><h1>{page}</h1><p>{page === 'Caja' ? 'Punto de venta' : page === 'Inventario' ? 'Catálogo y existencias' : 'Actividad de ventas'}</p></div>
+          {page === 'Caja' && <span className={shift ? 'status open' : 'status'}>{shift ? 'Turno abierto' : 'Turno cerrado'}</span>}
+          {page === 'Inventario' && user.manage_inventory && <button className="primary" onClick={() => setShowProductForm(!showProductForm)}>{showProductForm ? 'Ocultar formulario' : 'Nuevo producto'}</button>}
+        </header>
+        {error && <div className="alert" role="alert">{error}</div>}
+        {notice && <div className="notice" role="status">{notice}</div>}
+        {page === 'Caja' && <section className="panel shift">
+          <div><h2>{shift ? 'Turno actual' : 'Abrir turno'}</h2>
+            {shift && <p>Efectivo esperado <strong>{currency.format(Number(shift.expected_cash))}</strong></p>}
+            {closing && <p>Diferencia al cierre <strong>{currency.format(Number(closing.difference))}</strong></p>}
+          </div>
+          <form onSubmit={changeShift} key={shift ? 'close' : 'open'}>
+            <label>{shift ? 'Efectivo contado' : 'Fondo inicial'}<input name="amount" type="number" min="0" step="0.01" required /></label>
+            <button disabled={busy || attemptFailed || (Boolean(shift) && cart.length > 0)}>{shift ? 'Cerrar turno' : 'Abrir turno'}</button>
+          </form>
+        </section>}
+        {page === 'Inventario' && user.manage_inventory && showProductForm && <form className="panel product-form" onSubmit={addProduct}>
+          <h2>Registrar producto</h2>
+          <div className="form-grid">
+            <label>SKU<input name="sku" required maxLength={48} /></label>
+            <label>Nombre<input name="name" required maxLength={140} /></label>
+            <label>Código de barras<input name="barcode" maxLength={48} /></label>
+            <label>Precio antes de ITBIS<input name="price" type="number" min="0.01" step="0.01" required /></label>
+            <label>ITBIS (%)<input name="tax_rate" type="number" min="0" max="100" step="0.01" defaultValue="0" required /></label>
+            <label>Stock inicial<input name="stock" type="number" min="0" max="1000000" defaultValue="0" required /></label>
+          </div>
+          <button className="primary" disabled={busy}>Guardar producto</button>
+        </form>}
+        {page === 'Ventas' ? <section className="panel"><h2>Ventas recientes</h2>
+          {sales.length ? <table><thead><tr><th>Venta</th><th>Fecha</th><th className="number">Total</th></tr></thead>
+            <tbody>{sales.map((sale) => <tr key={sale.id}><td>#{sale.id}</td><td>{date.format(new Date(sale.created_at))}</td><td className="number">{currency.format(Number(sale.total))}</td></tr>)}</tbody></table>
+            : <p className="empty">Todavía no hay ventas registradas.</p>}
+        </section> : <div className={page === 'Caja' ? 'register' : undefined}>
+          <section className="panel catalog">
+            <h2>{page === 'Caja' ? 'Productos' : 'Inventario disponible'}</h2>
+            <input aria-label="Buscar productos" placeholder="Busca por nombre, SKU o código de barras" value={query} onChange={(event) => setQuery(event.target.value)} onKeyDown={scan} />
+            {filtered.length ? <div className="table-wrap"><table>
+              <thead><tr><th>Producto</th><th className="number">Stock</th><th className="number">Precio</th>{page === 'Caja' && <th aria-label="Acciones" />}</tr></thead>
+              <tbody>{filtered.map((product) => <tr key={product.id}>
+                <td><strong>{product.name}</strong><small>{product.sku}</small></td>
+                <td className="number">{product.stock}</td>
+                <td className="number">{currency.format(Number(product.price))}</td>
+                {page === 'Caja' && <td><button aria-label={'Agregar ' + product.name} disabled={!shift || !product.stock || busy || attemptFailed} onClick={() => changeQuantity(product, 1)}>Agregar</button></td>}
+              </tr>)}</tbody>
+            </table></div> : <p className="empty">{query ? 'No encontramos productos con esa búsqueda.' : 'Todavía no hay productos en el catálogo.'}</p>}
+          </section>
+          {page === 'Caja' && <section className="panel cart">
+            <h2>Venta actual</h2>
+            {!cart.length && <p className="empty">{shift ? 'Agrega un producto para comenzar.' : 'Abre un turno para agregar productos.'}</p>}
+            {cart.map(({ product, quantity }) => <div className="cart-item" key={product.id}>
+              <strong>{product.name}</strong><div className="stepper">
+                <button disabled={busy || attemptFailed} aria-label={'Quitar una unidad de ' + product.name} onClick={() => changeQuantity(product, -1)}>−</button>
+                <span>{quantity}</span>
+                <button disabled={quantity >= product.stock || busy || attemptFailed} aria-label={'Agregar una unidad de ' + product.name} onClick={() => changeQuantity(product, 1)}>+</button>
+              </div>
+            </div>)}
+            <dl><div><dt>Subtotal</dt><dd>{currency.format(subtotal / 100)}</dd></div>
+              <div><dt>ITBIS</dt><dd>{currency.format(taxes / 100)}</dd></div>
+              <div className="total"><dt>Total</dt><dd>{currency.format(total)}</dd></div>
+            </dl>
+            {cart.length > 0 && <form onSubmit={(event) => { event.preventDefault(); registerSale() }}>
+              <fieldset disabled={busy || attemptFailed}>
+                <legend>Medios de pago</legend>
+                {payments.map((payment, index) => <div className="payment" key={index}>
+                  <label>Método<select value={payment.method} onChange={(event) => updatePayment(index, { method: event.target.value as Payment['method'], reference: '' })}>
+                    {Object.entries(methods).map(([key, label]) => <option key={key} value={key}>{label}</option>)}
+                  </select></label>
+                  <label>Importe<input type="number" min="0.01" step="0.01" value={payment.amount} required={payments.length > 1} placeholder={payments.length === 1 ? total.toFixed(2) : ''} onChange={(event) => updatePayment(index, { amount: event.target.value })} /></label>
+                  {payment.method !== 'cash' && <label>Referencia<input required maxLength={80} value={payment.reference} onChange={(event) => updatePayment(index, { reference: event.target.value })} /></label>}
+                  {payments.length > 1 && <button type="button" onClick={() => setPayments((current) => current.filter((_, position) => position !== index))}>Quitar pago</button>}
+                </div>)}
+                <button type="button" disabled={payments.length >= 8} onClick={() => setPayments((current) => [...current, { method: 'cash', amount: '', reference: '' }])}>Agregar otro pago</button>
+              </fieldset>
+              <button className="primary charge" disabled={busy || !shift}>{attemptFailed ? 'Reintentar el mismo cobro' : 'Registrar cobro'}</button>
+              {attemptFailed && <button type="button" disabled={busy} onClick={() => { setAttemptFailed(false); setCheckout(undefined); setCart([]); setPayments([{ method: 'cash', amount: '', reference: '' }]); navigate('Ventas') }}>Revisar ventas antes de iniciar otro cobro</button>}
+            </form>}
+          </section>}
+        </div>}
+        {receipt && <section className="panel receipt">
+          <h2>Ticket interno #{receipt.id}</h2><p>{date.format(new Date(receipt.created_at))}</p>
+          {receipt.lines.map((line, index) => <p key={index}>{line.quantity} × {line.name} · {currency.format(Number(line.unit_price))}</p>)}
+          <p>ITBIS {currency.format(Number(receipt.tax))}</p><strong>Total {currency.format(Number(receipt.total))}</strong>
+          <div className="receipt-actions"><button onClick={() => window.print()}>Imprimir ticket</button><button onClick={() => setReceipt(undefined)}>Cerrar ticket</button></div>
+        </section>}
+      </main>
+    </div>
+  )
+}
+
+export default App

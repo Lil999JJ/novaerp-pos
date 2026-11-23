@@ -1,0 +1,14 @@
+.venv/
+.python/
+.uv-cache/
+__pycache__/
+*.py[cod]
+*.sqlite3
+.env
+.env.*
+!.env.example
+node_modules/
+dist/
+staticfiles/
+.pnpm-store/
+*.tsbuildinfo
