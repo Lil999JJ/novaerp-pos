@@ -77,4 +77,10 @@ las entradas por recepción y las salidas por venta, con su origen y saldo.
 Al migrar una base existente, el historial comienza con el saldo que tenga
 cada producto en ese momento.
 
+Desde **Movimientos**, Inventario puede registrar un conteo físico con su
+motivo. Supervisión puede revisar las diferencias y aplicar el ajuste. Si
+se registra una salida o entrada después del conteo, el sistema solicita un
+conteo nuevo para ajustar el saldo. Cada ajuste aplicado aparece en el
+historial con su conteo de origen y la persona que lo aprobó.
+
 Sucursales, MFA, cámara e IA quedan para entregas posteriores.

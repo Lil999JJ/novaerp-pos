@@ -1,13 +1,14 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { api, ApiError, message } from './api'
 import { CustomerPicker, type Customer } from './Commerce'
+import { StockCounts, type StockSnapshot } from './StockCounts'
 
 const money = new Intl.NumberFormat('es-DO', { style: 'currency', currency: 'DOP' })
 const dateTime = new Intl.DateTimeFormat('es-DO', {
   dateStyle: 'medium', timeStyle: 'short', timeZone: 'America/Santo_Domingo',
 })
 const states = { open: 'Pendiente', partial: 'Parcial', received: 'Recibida' }
-const kinds = { opening: 'Saldo inicial', sale: 'Venta', receipt: 'Recepción de compra' }
+const kinds = { opening: 'Saldo inicial', sale: 'Venta', receipt: 'Recepción de compra', adjustment: 'Ajuste por conteo' }
 
 type ProductOption = { id: number; name: string; sku: string }
 type OrderSummary = {
@@ -26,8 +27,10 @@ type ReceiptPayload = {
 }
 type Movement = {
   id: number; created_at: string; kind: keyof typeof kinds; delta: number; balance: number
-  sale_id: number | null; receipt_id: number | null; order_id: number | null; actor__username: string | null
+  sale_id: number | null; receipt_id: number | null; order_id: number | null; stock_count_id: number | null
+  actor__username: string | null
 }
+type History = StockSnapshot & { movements: Movement[] }
 
 const orderDetails = (id: number) => api<{ order: PurchaseOrder }>('purchases/' + id + '/')
 const orderList = () => api<{ orders: OrderSummary[] }>('purchases/')
@@ -217,28 +220,45 @@ export function PurchasesPage({ csrf, products, canCreate, canReceive, onStockCh
   )
 }
 
-export function StockMovements({ product, onClose }: { product: ProductOption; onClose: () => void }) {
-  const [data, setData] = useState<Movement[]>()
+export function StockMovements({ product, onClose, csrf, viewCounts, canRecord, canReview, onStockChange }: {
+  product: ProductOption; onClose: () => void; csrf?: string; viewCounts: boolean
+  canRecord: boolean; canReview: boolean; onStockChange: () => Promise<void>
+}) {
+  const [data, setData] = useState<History>()
   const [error, setError] = useState('')
   const heading = useRef<HTMLHeadingElement>(null)
+  const path = 'products/' + product.id + '/movements/'
   useEffect(() => {
     let current = true
     heading.current?.focus()
-    void api<{ movements: Movement[] }>('products/' + product.id + '/movements/')
-      .then((result) => { if (current) setData(result.movements) })
+    void api<History>(path)
+      .then((result) => { if (current) setData(result) })
       .catch((failure) => { if (current) setError(message(failure)) })
     return () => { current = false }
-  }, [product.id])
+  }, [path])
+
+  async function refresh() {
+    const [history] = await Promise.all([api<History>(path), onStockChange()])
+    setData(history)
+    setError('')
+  }
+
   return (
     <section className="panel">
-      <div className="section-actions"><h2 tabIndex={-1} ref={heading}>Movimientos · {product.name}</h2>
+      <div className="section-actions"><div>
+        <h2 tabIndex={-1} ref={heading}>Movimientos · {product.name}</h2>
+        {data && <p>Saldo actual <strong>{data.stock}</strong></p>}
+      </div>
         <button onClick={onClose}>Cerrar movimientos</button></div>
       {error && <p className="alert" role="alert">{error}</p>}
-      {data?.length ? <div className="table-wrap"><table>
+      {viewCounts && <StockCounts productId={product.id} csrf={csrf} snapshot={data}
+        canRecord={canRecord} canReview={canReview} onStockChange={refresh} />}
+      {data?.movements.length ? <div className="table-wrap"><table>
         <thead><tr><th>Fecha</th><th>Tipo</th><th>Origen</th><th>Registrado por</th><th className="number">Unidades</th><th className="number">Saldo</th></tr></thead>
-        <tbody>{data.map((row) => <tr key={row.id}>
+        <tbody>{data.movements.map((row) => <tr key={row.id}>
           <td>{formatDate(row.created_at)}</td><td>{kinds[row.kind]}</td>
-          <td>{row.sale_id ? 'Venta #' + row.sale_id : row.order_id ? 'Orden #' + row.order_id + ' · Recepción #' + row.receipt_id : '—'}</td>
+          <td>{row.sale_id ? 'Venta #' + row.sale_id : row.order_id ? 'Orden #' + row.order_id + ' · Recepción #' + row.receipt_id :
+            row.stock_count_id ? 'Conteo #' + row.stock_count_id : '—'}</td>
           <td>{row.actor__username ?? '—'}</td><td className="number">{row.delta > 0 ? '+' : ''}{row.delta}</td>
           <td className="number">{row.balance}</td>
         </tr>)}</tbody>

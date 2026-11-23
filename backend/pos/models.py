@@ -180,11 +180,56 @@ class PurchaseReceipt(models.Model):
     delivery_note = models.CharField(max_length=80, blank=True)
 
 
+class StockCount(models.Model):
+    class Status(models.TextChoices):
+        PENDING = "pending", "Pendiente"
+        MATCHED = "matched", "Sin diferencia"
+        APPLIED = "applied", "Aplicado"
+        REJECTED = "rejected", "Rechazado"
+        STALE = "stale", "Desactualizado"
+
+    product = models.ForeignKey(Product, on_delete=models.PROTECT)
+    reference = models.UUIDField(unique=True, editable=False)
+    expected_stock = models.PositiveIntegerField()
+    expected_movement_id = models.PositiveBigIntegerField(null=True)
+    counted_stock = models.PositiveIntegerField()
+    reason = models.CharField(max_length=240)
+    status = models.CharField(max_length=12, choices=Status.choices)
+    created_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT)
+    created_at = models.DateTimeField(auto_now_add=True)
+    reviewed_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.PROTECT, null=True, related_name="+",
+    )
+    reviewed_at = models.DateTimeField(null=True)
+
+    class Meta:
+        indexes = [models.Index(fields=["product", "-id"], name="stock_count_product_recent")]
+        constraints = [
+            models.CheckConstraint(
+                condition=(
+                    Q(status="matched", expected_stock=F("counted_stock"))
+                    | (~Q(expected_stock=F("counted_stock")) & Q(
+                        status__in=["pending", "applied", "rejected", "stale"],
+                    ))
+                ),
+                name="stock_count_difference",
+            ),
+            models.CheckConstraint(
+                condition=(
+                    Q(status__in=["pending", "matched"], reviewed_at__isnull=True, reviewed_by__isnull=True)
+                    | Q(status__in=["applied", "rejected", "stale"], reviewed_at__isnull=False, reviewed_by__isnull=False)
+                ),
+                name="stock_count_review",
+            ),
+        ]
+
+
 class StockMovement(models.Model):
     class Kind(models.TextChoices):
         OPENING = "opening", "Saldo inicial"
         SALE = "sale", "Venta"
         RECEIPT = "receipt", "Recepción de compra"
+        ADJUSTMENT = "adjustment", "Ajuste por conteo"
 
     product = models.ForeignKey(Product, on_delete=models.PROTECT)
     actor = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, null=True)
@@ -194,15 +239,17 @@ class StockMovement(models.Model):
     balance = models.PositiveIntegerField()
     sale = models.ForeignKey(Sale, on_delete=models.PROTECT, null=True)
     receipt = models.ForeignKey(PurchaseReceipt, on_delete=models.PROTECT, null=True)
+    stock_count = models.OneToOneField(StockCount, on_delete=models.PROTECT, null=True)
 
     class Meta:
         indexes = [models.Index(fields=["product", "-id"], name="stock_product_recent")]
         constraints = [
             models.CheckConstraint(
                 condition=(
-                    Q(kind="opening", delta__gt=0, sale__isnull=True, receipt__isnull=True)
-                    | Q(kind="sale", delta__lt=0, sale__isnull=False, receipt__isnull=True)
-                    | Q(kind="receipt", delta__gt=0, sale__isnull=True, receipt__isnull=False)
+                    Q(kind="opening", delta__gt=0, sale__isnull=True, receipt__isnull=True, stock_count__isnull=True)
+                    | Q(kind="sale", delta__lt=0, sale__isnull=False, receipt__isnull=True, stock_count__isnull=True)
+                    | Q(kind="receipt", delta__gt=0, sale__isnull=True, receipt__isnull=False, stock_count__isnull=True)
+                    | (Q(kind="adjustment", sale__isnull=True, receipt__isnull=True, stock_count__isnull=False) & ~Q(delta=0))
                 ),
                 name="valid_stock_movement",
             ),

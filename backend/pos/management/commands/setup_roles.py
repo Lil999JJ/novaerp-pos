@@ -13,15 +13,16 @@ class Command(BaseCommand):
         finance = ["view_sale", "view_paymentreconciliation"]
         roles = {
             "Caja": ["add_sale", "view_customer", "add_customer", "view_quote", "add_quote"],
-            "Inventario": ["add_product", "add_purchasereceipt", *purchasing],
+            "Inventario": ["add_product", "add_purchasereceipt", "view_stockcount", "add_stockcount", *purchasing],
             "Compras": [*purchasing, *purchasing_write],
             "Finanzas": [*finance, "add_paymentreconciliation"],
             "Supervisión": [
                 "add_sale", "add_product", "view_sale", "view_customer", "add_customer",
                 "change_customer", "view_quote", "add_quote", "add_purchasereceipt",
-                "view_paymentreconciliation", *purchasing, *purchasing_write,
+                "view_paymentreconciliation", "view_stockcount", "add_stockcount", "change_stockcount",
+                *purchasing, *purchasing_write,
             ],
-            "Auditoría": [*finance, "view_quote", *purchasing],
+            "Auditoría": [*finance, "view_quote", "view_stockcount", *purchasing],
         }
         for name, permissions in roles.items():
             group, _ = Group.objects.get_or_create(name=name)

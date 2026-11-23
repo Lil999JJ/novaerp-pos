@@ -12,6 +12,7 @@ type User = {
   view_suppliers: boolean; add_supplier: boolean; change_supplier: boolean
   view_purchases: boolean; add_purchase: boolean; receive_purchase: boolean; view_movements: boolean
   view_reconciliation: boolean; confirm_payment: boolean
+  view_stock_counts: boolean; add_stock_count: boolean; review_stock_count: boolean
 }
 type Session = { user: User | null; csrf: string }
 type Product = { id: number; sku: string; name: string; barcode: string | null; price: string; tax_rate: string; stock: number }
@@ -419,6 +420,8 @@ function App() {
           </section>}
         </div>}
         {page === 'Inventario' && movementProduct && <StockMovements key={movementProduct.id} product={movementProduct}
+          csrf={csrf} viewCounts={user.view_stock_counts} canRecord={user.add_stock_count}
+          canReview={user.review_stock_count} onStockChange={refreshProducts}
           onClose={() => setMovementProduct(undefined)} />}
         {receipt && <section className="panel receipt">
           <h2 ref={receiptHeading} tabIndex={-1}>Ticket interno #{receipt.id}</h2><p>{date.format(new Date(receipt.created_at))}</p>

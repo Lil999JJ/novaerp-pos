@@ -4,7 +4,7 @@ import re
 from uuid import UUID
 
 from django.db import IntegrityError, transaction
-from django.db.models import F, Prefetch, Q
+from django.db.models import Prefetch, Q
 from django.http import JsonResponse
 
 from .models import Product, PurchaseOrder, PurchaseOrderLine, PurchaseReceipt, StockMovement, Supplier
@@ -169,16 +169,3 @@ def receive_order(request, order_id):
         ) else PurchaseOrder.Status.PARTIAL
         order.save(update_fields=["status"])
         return JsonResponse({"id": receipt.pk}, status=201)
-
-
-@endpoint("GET")
-def stock_movements(request, product_id):
-    if not request.user.has_perm("pos.view_stockmovement"):
-        return error("No tienes permiso para consultar movimientos.", 403)
-    if not Product.objects.filter(pk=product_id).exists():
-        return error("No encontramos el producto.", 404)
-    rows = StockMovement.objects.filter(product_id=product_id).order_by("-id").values(
-        "id", "created_at", "kind", "delta", "balance", "sale_id", "receipt_id",
-        "actor__username", order_id=F("receipt__order_id"),
-    )[:100]
-    return JsonResponse({"movements": list(rows)})

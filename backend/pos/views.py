@@ -95,6 +95,9 @@ def user_data(user):
         "add_purchase": user.has_perms(("pos.add_purchaseorder", "pos.view_supplier")),
         "receive_purchase": user.has_perm("pos.add_purchasereceipt"),
         "view_movements": user.has_perm("pos.view_stockmovement"),
+        "view_stock_counts": user.has_perm("pos.view_stockcount"),
+        "add_stock_count": user.has_perm("pos.add_stockcount"),
+        "review_stock_count": user.has_perm("pos.change_stockcount"),
         "view_reconciliation": user.has_perm("pos.view_paymentreconciliation"),
         "confirm_payment": user.has_perm("pos.add_paymentreconciliation"),
     }

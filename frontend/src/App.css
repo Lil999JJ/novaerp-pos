@@ -80,6 +80,11 @@ legend { padding: 0; margin-bottom: 6px; font-weight: 700; }
 .receipt-history ul { margin: 0; padding-left: 20px; }
 .receipt-history li { margin-bottom: 6px; }
 .receipt-history small { display: block; margin-top: 2px; }
+.stock-counts { margin-block: 16px; padding-block: 12px; border-block: 1px solid #d7e2dc; }
+.stock-counts h3 { font-size: 16px; margin: 0; }
+.count-form { padding: 12px; margin-bottom: 12px; background: #f3f6f3; border-radius: 7px; }
+.count-form p + p { margin-top: 5px; }
+.count-form > p + .document-actions { margin-top: 12px; }
 .finance-context { margin-top: 6px; }
 .finance-filters { display: flex; align-items: end; flex-wrap: wrap; gap: 12px; margin-block: 12px; }
 .finance-filters label { min-width: min(160px, 100%); }
