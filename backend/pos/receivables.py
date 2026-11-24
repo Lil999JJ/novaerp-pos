@@ -9,6 +9,7 @@ from django.db.models.functions import Coalesce
 from django.http import JsonResponse
 from django.utils import timezone
 
+from .aging import aging_ranges, aging_report
 from .audit import record_audit
 from .ledger import format_cents, receivable_balance
 from .models import AuditEvent, CustomerCollectionRefund, CustomerReceivable, CustomerReceivablePayment, Payment, SaleReturn, Shift
@@ -42,15 +43,6 @@ def accounts(request):
         return error("No tienes permiso para consultar cuentas por cobrar.", 403)
     today = timezone.localdate()
     rows = account_rows().order_by("due_on", "pk")
-    status = request.GET.get("status", "all")
-    if status == "settled":
-        rows = rows.filter(balance=0)
-    elif status == "overdue":
-        rows = rows.filter(balance__gt=0, due_on__lt=today)
-    elif status == "pending":
-        rows = rows.filter(balance__gt=0, due_on__gte=today)
-    elif status != "all":
-        return error("Selecciona un estado válido.")
     search = string(request.GET.get("q", ""), 140)
     if "\x00" in search:
         return error("Búsqueda inválida.")
@@ -60,11 +52,25 @@ def accounts(request):
         if number.isascii() and number.isdecimal() and len(number) <= 19 and int(number) <= 2**63 - 1:
             match |= Q(sale_id=int(number))
         rows = rows.filter(match)
+    searched = rows
+    ranges = aging_ranges(today)
+    status = request.GET.get("status", "all")
+    if status == "settled":
+        rows = rows.filter(balance=0)
+    elif status == "overdue":
+        rows = rows.filter(balance__gt=0, due_on__lt=today)
+    elif status == "pending":
+        rows = rows.filter(balance__gt=0, due_on__gte=today)
+    elif status in ranges:
+        rows = rows.filter(ranges[status], balance__gt=0)
+    elif status != "all":
+        return error("Selecciona un estado válido.")
     try:
         page = Paginator(rows, 25).page(request.GET.get("page", 1))
     except InvalidPage:
         return error("La página solicitada no es válida.")
-    return JsonResponse({"accounts": [summary(row, today) for row in page], "has_next": page.has_next(), "today": today})
+    return JsonResponse({"accounts": [summary(row, today) for row in page], "has_next": page.has_next(),
+                         "today": today, "aging": aging_report(searched, ranges)})
 
 
 @endpoint("GET", "POST")

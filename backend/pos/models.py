@@ -41,6 +41,8 @@ class AuditEvent(models.Model):
         PAYABLE_PAYMENT = "payable_payment", "Abono a proveedor registrado"
         CREDIT_SALE = "credit_sale", "Venta a crédito registrada"
         RECEIVABLE_PAYMENT = "receivable_payment", "Abono de cliente registrado"
+        PURCHASE_RETURNED = "purchase_returned", "Devolución a proveedor registrada"
+        SUPPLIER_CREDIT = "supplier_credit", "Nota de crédito de proveedor aplicada"
 
     occurred_at = models.DateTimeField(auto_now_add=True, db_index=True)
     action = models.CharField(max_length=24, choices=Action.choices)
@@ -386,6 +388,30 @@ class PurchaseReceipt(models.Model):
     delivery_note = models.CharField(max_length=80, blank=True)
 
 
+class PurchaseReturn(models.Model):
+    order = models.ForeignKey(PurchaseOrder, related_name="supplier_returns", on_delete=models.PROTECT)
+    recorded_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT)
+    created_at = models.DateTimeField(auto_now_add=True)
+    reference = models.UUIDField(unique=True, editable=False)
+    fingerprint = models.CharField(max_length=64, editable=False)
+    reason = models.CharField(max_length=240)
+
+
+class SupplierCreditNote(models.Model):
+    purchase_return = models.OneToOneField(PurchaseReturn, related_name="credit_note", on_delete=models.PROTECT)
+    supplier = models.ForeignKey(Supplier, on_delete=models.PROTECT, db_index=False)
+    reference = models.CharField(max_length=80)
+    amount_cents = models.PositiveBigIntegerField()
+    recorded_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        constraints = [
+            models.CheckConstraint(condition=Q(amount_cents__gt=0), name="positive_supplier_credit"),
+            models.UniqueConstraint(fields=["supplier", "reference"], name="unique_supplier_credit_reference"),
+        ]
+
+
 class StockCount(models.Model):
     class Status(models.TextChoices):
         PENDING = "pending", "Pendiente"
@@ -437,6 +463,7 @@ class StockMovement(models.Model):
         RECEIPT = "receipt", "Recepción de compra"
         ADJUSTMENT = "adjustment", "Ajuste por conteo"
         RETURN = "return", "Devolución"
+        SUPPLIER_OUT = "supplier_out", "Devolución a proveedor"
 
     product = models.ForeignKey(Product, on_delete=models.PROTECT)
     actor = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, null=True)
@@ -448,20 +475,23 @@ class StockMovement(models.Model):
     receipt = models.ForeignKey(PurchaseReceipt, on_delete=models.PROTECT, null=True)
     stock_count = models.OneToOneField(StockCount, on_delete=models.PROTECT, null=True)
     return_line = models.OneToOneField(ReturnLine, on_delete=models.PROTECT, null=True)
+    purchase_return = models.ForeignKey(PurchaseReturn, on_delete=models.PROTECT, null=True, db_index=False)
 
     class Meta:
         indexes = [models.Index(fields=["product", "-id"], name="stock_product_recent")]
         constraints = [
             models.CheckConstraint(
                 condition=(
-                    (Q(return_line__isnull=True) & (
+                    (Q(purchase_return__isnull=True) & ((Q(return_line__isnull=True) & (
                         Q(kind="opening", delta__gt=0, sale__isnull=True, receipt__isnull=True, stock_count__isnull=True)
                         | Q(kind="sale", delta__lt=0, sale__isnull=False, receipt__isnull=True, stock_count__isnull=True)
                         | Q(kind="receipt", delta__gt=0, sale__isnull=True, receipt__isnull=False, stock_count__isnull=True)
                         | (Q(kind="adjustment", sale__isnull=True, receipt__isnull=True, stock_count__isnull=False) & ~Q(delta=0))
                     ))
                     | Q(kind="return", delta__gt=0, sale__isnull=True, receipt__isnull=True,
-                        stock_count__isnull=True, return_line__isnull=False)
+                        stock_count__isnull=True, return_line__isnull=False)))
+                    | Q(kind="supplier_out", delta__lt=0, sale__isnull=True, receipt__isnull=True,
+                        stock_count__isnull=True, return_line__isnull=True, purchase_return__isnull=False)
                 ),
                 name="valid_stock_movement",
             ),
@@ -471,4 +501,5 @@ class StockMovement(models.Model):
             models.UniqueConstraint(
                 fields=["receipt", "product"], condition=Q(receipt__isnull=False), name="unique_receipt_stock",
             ),
+            models.UniqueConstraint(fields=["purchase_return", "product"], name="unique_purchase_return_stock"),
         ]

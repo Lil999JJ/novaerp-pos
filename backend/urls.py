@@ -38,6 +38,7 @@ urlpatterns = [
     path("api/purchases/<int:order_id>/", purchasing.order_detail),
     path("api/purchases/<int:order_id>/invoice/", purchasing.attach_invoice),
     path("api/purchases/<int:order_id>/receive/", purchasing.receive_order),
+    path("api/purchases/<int:order_id>/returns/", purchasing.return_order),
     path("api/products/<int:product_id>/movements/", inventory.stock_movements),
     path("api/products/<int:product_id>/counts/", inventory.stock_counts),
     path("api/products/<int:product_id>/counts/<int:count_id>/", inventory.review_count),
@@ -48,6 +49,7 @@ urlpatterns = [
     path("api/payables/", payables.payables),
     path("api/payables/orders/", payables.eligible_orders),
     path("api/payables/<int:payable_id>/", payables.payable_detail),
+    path("api/payables/<int:payable_id>/credits/", payables.apply_credit),
     path("api/receivables/", receivables.accounts),
     path("api/receivables/<int:account_id>/", receivables.account_detail),
 ]

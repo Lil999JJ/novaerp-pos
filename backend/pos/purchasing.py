@@ -5,10 +5,11 @@ import unicodedata
 from uuid import UUID
 
 from django.db import IntegrityError, transaction
-from django.db.models import Prefetch, Q
+from django.db.models import Prefetch, Q, Sum
 from django.http import JsonResponse
 
-from .models import Product, PurchaseOrder, PurchaseOrderLine, PurchaseReceipt, StockMovement, Supplier
+from .audit import record_audit
+from .models import AuditEvent, Product, PurchaseOrder, PurchaseOrderLine, PurchaseReceipt, PurchaseReturn, StockMovement, Supplier
 from .views import CONTACT_FIELDS, body, endpoint, error, item_quantities, money, object_id, save_contact, string
 
 
@@ -23,6 +24,11 @@ def invoice_reference(value):
     if len(normalized) > 80 or any(unicodedata.category(character).startswith("C") for character in normalized):
         raise ValueError("Número de factura inválido.")
     return normalized
+
+
+def returned_quantities(order):
+    rows = StockMovement.objects.filter(purchase_return__order=order).values("product_id").annotate(delta=Sum("delta"))
+    return {row["product_id"]: -row["delta"] for row in rows}
 
 
 @endpoint("GET", "POST")
@@ -127,17 +133,30 @@ def order_detail(request, order_id):
     order = PurchaseOrder.objects.filter(pk=order_id).first()
     if order is None:
         return error("No encontramos la orden.", 404)
+    returned = returned_quantities(order)
     lines = list(order.lines.order_by("id").values(
-        "product_id", "name", "quantity", "received", "unit_cost",
+        "product_id", "name", "quantity", "received", "unit_cost", "product__stock",
     ))
+    for line in lines:
+        line["returned"] = returned.get(line["product_id"], 0)
+        line["returnable"] = min(line["received"] - line["returned"], line.pop("product__stock"))
     receipts = order.receipts.select_related("received_by").prefetch_related(Prefetch(
         "stockmovement_set",
         queryset=StockMovement.objects.order_by("id"),
         to_attr="movements",
     )).order_by("-id")[:25]
+    supplier_returns = order.supplier_returns.select_related("recorded_by").prefetch_related(Prefetch(
+        "stockmovement_set", queryset=StockMovement.objects.order_by("id"), to_attr="movements",
+    )).order_by("-id")[:25]
     return JsonResponse({"order": {
         **{field: getattr(order, field) for field in ORDER_FIELDS},
         "lines": lines,
+        "supplier_returns": [
+            {"id": row.id, "created_at": row.created_at, "reason": row.reason,
+             "operator": row.recorded_by.get_username(),
+             "items": [{"product_id": movement.product_id, "quantity": -movement.delta} for movement in row.movements]}
+            for row in supplier_returns
+        ],
         "receipts": [
             {
                 "id": receipt.id, "created_at": receipt.created_at,
@@ -210,3 +229,52 @@ def receive_order(request, order_id):
         ) else PurchaseOrder.Status.PARTIAL
         order.save(update_fields=["status"])
         return JsonResponse({"id": receipt.pk}, status=201)
+
+
+@endpoint("POST")
+def return_order(request, order_id):
+    if not request.user.has_perms(("pos.view_purchaseorder", "pos.add_purchasereturn")):
+        return error("No tienes permiso para devolver mercancía al proveedor.", 403)
+    data = body(request)
+    reference = UUID(str(data["reference"]))
+    reason = string(data["reason"], 240)
+    if not reason or "\x00" in reason:
+        return error("Escribe el motivo de la devolución.")
+    quantities = item_quantities(data["items"])
+    fingerprint = hashlib.sha256(json.dumps([order_id, reason, sorted(quantities.items())]).encode()).hexdigest()
+    with transaction.atomic():
+        order = PurchaseOrder.objects.select_for_update().filter(pk=order_id).first()
+        if order is None:
+            return error("No encontramos la orden.", 404)
+        previous = PurchaseReturn.objects.filter(reference=reference).first()
+        if previous:
+            if (previous.order_id, previous.recorded_by_id, previous.fingerprint) != (order_id, request.user.pk, fingerprint):
+                return error("Esta referencia ya se usó en otra devolución.", 409)
+            return JsonResponse({"id": previous.pk})
+        received = dict(order.lines.filter(product_id__in=quantities).values_list("product_id", "received"))
+        returned = returned_quantities(order)
+        if any(quantity > received.get(pid, 0) - returned.get(pid, 0) for pid, quantity in quantities.items()):
+            return error("Revisa las unidades recibidas que quedan por devolver de esta orden.", 409)
+        products = list(Product.objects.select_for_update().filter(pk__in=quantities).order_by("pk"))
+        if any(product.stock < quantities[product.pk] for product in products):
+            return error("El inventario disponible es insuficiente para esta devolución.", 409)
+        try:
+            with transaction.atomic():
+                record = PurchaseReturn.objects.create(
+                    order=order, reference=reference, fingerprint=fingerprint, reason=reason, recorded_by=request.user,
+                )
+        except IntegrityError:
+            return error("Esta referencia ya se usó en otra devolución.", 409)
+        movements = []
+        for product in products:
+            delta = -quantities[product.pk]
+            product.stock += delta
+            movements.append(StockMovement(
+                product=product, actor=request.user, purchase_return=record,
+                kind=StockMovement.Kind.SUPPLIER_OUT, delta=delta, balance=product.stock,
+            ))
+        Product.objects.bulk_update(products, ["stock"])
+        StockMovement.objects.bulk_create(movements)
+        record_audit(AuditEvent.Action.PURCHASE_RETURNED, request.user, order.pk, f"Orden #{order.pk}",
+                     f"Devolución #{record.pk} · {sum(quantities.values())} unidades")
+    return JsonResponse({"id": record.pk}, status=201)

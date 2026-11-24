@@ -101,7 +101,7 @@ def stock_movements(request, product_id):
         product_id=product_id, pk__lte=product["last_movement_id"] or 0,
     ).order_by("-id").values(
         "id", "created_at", "kind", "delta", "balance", "sale_id", "receipt_id", "stock_count_id",
-        "actor__username", order_id=F("receipt__order_id"), return_id=F("return_line__sale_return_id"),
+        "actor__username", "purchase_return_id", order_id=F("receipt__order_id"), return_id=F("return_line__sale_return_id"),
     )[:100]
     return JsonResponse({**product, "movements": list(rows)})
 

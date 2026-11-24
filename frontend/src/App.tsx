@@ -31,6 +31,7 @@ type User = {
   view_quotes: boolean; add_quote: boolean
   view_suppliers: boolean; add_supplier: boolean; change_supplier: boolean
   view_purchases: boolean; add_purchase: boolean; receive_purchase: boolean; view_movements: boolean
+  return_purchase: boolean; add_supplier_credit: boolean
   view_reconciliation: boolean; confirm_payment: boolean
   view_stock_counts: boolean; add_stock_count: boolean; review_stock_count: boolean
   return_sales: boolean
@@ -586,8 +587,9 @@ function App() {
         {page === 'Clientes' && <CustomersPage csrf={csrf} canAdd={user.add_customer} canEdit={user.change_customer} />}
         {page === 'Proveedores' && <CustomersPage directory="suppliers" csrf={csrf} canAdd={user.add_supplier} canEdit={user.change_supplier} />}
         {page === 'Compras' && <PurchasesPage csrf={csrf} products={activeProducts}
-          canCreate={user.add_purchase} canReceive={user.receive_purchase} onStockChange={refreshProducts} />}
-        {page === 'Cuentas por pagar' && user.view_payables && <Payables csrf={csrf} canCreate={user.add_payable} canPay={user.add_payable_payment} />}
+          canCreate={user.add_purchase} canReceive={user.receive_purchase} canReturn={user.return_purchase} onStockChange={refreshProducts} />}
+        {page === 'Cuentas por pagar' && user.view_payables && <Payables csrf={csrf} canCreate={user.add_payable}
+          canPay={user.add_payable_payment} canCredit={user.add_supplier_credit} />}
         {page === 'Cuentas por cobrar' && user.view_receivables && <Receivables csrf={csrf}
           canCollect={user.add_receivable_payment} canCollectCash={user.sell && Boolean(shift)} onCollected={async () => {
             if (user.sell) setShift((await api<ShiftStatus>('shift')).shift)

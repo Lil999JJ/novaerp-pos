@@ -1,26 +1,34 @@
 import { useEffect, useState, type FormEvent } from 'react'
 import { api, ApiError, message } from './api'
 import { methods } from './payments'
+import { AgingOptions, AgingReport, type Aging } from './AgingReport'
 
 const path = 'payables/'
-const statuses = { pending: 'Pendiente', overdue: 'Vencida', settled: 'Pagada' }
+const statuses = { pending: 'Pendiente', overdue: 'Vencida', settled: 'Saldada' }
 const currency = new Intl.NumberFormat('es-DO', { style: 'currency', currency: 'DOP' })
 const day = new Intl.DateTimeFormat('es-DO', { dateStyle: 'medium', timeZone: 'UTC' })
+const localDay = new Intl.DateTimeFormat('es-DO', { dateStyle: 'medium', timeZone: 'America/Santo_Domingo' })
 const amount = (value: string) => currency.format(Number(value))
 const formatDay = (value: string) => day.format(new Date(value))
 
 type Entry = {
   id: number; order_id: number; supplier_name: string; invoice: string; due_on: string
-  amount: string; paid: string; balance: string; status: keyof typeof statuses
+  amount: string; paid: string; credited: string; balance: string; status: keyof typeof statuses
 }
 type PaymentFields = { request_id: string; amount: string; method: string; reference: string; paid_on: string }
-type Detail = Entry & { payments: (Omit<PaymentFields, 'request_id' | 'method'> & {
-  id: number; method: keyof typeof methods; recorded_by_name: string
-})[] }
-type Results = { payables: Entry[]; has_next: boolean; today: string }
+type Detail = Entry & {
+  payments: (Omit<PaymentFields, 'request_id' | 'method'> & {
+    id: number; method: keyof typeof methods; recorded_by_name: string
+  })[]
+  credits: { id: number; purchase_return_id: number; amount: string; reference: string; created_at: string }[]
+  creditable_returns: { id: number; reason: string; created_at: string }[]
+}
+type Results = { payables: Entry[]; has_next: boolean; today: string; aging: Aging }
 type Order = { id: number; supplier_name: string; supplier_invoice_number: string }
 
-export function Payables({ csrf, canCreate, canPay }: { csrf?: string; canCreate: boolean; canPay: boolean }) {
+export function Payables({ csrf, canCreate, canPay, canCredit }: {
+  csrf?: string; canCreate: boolean; canPay: boolean; canCredit: boolean
+}) {
   const [query, setQuery] = useState({ q: '', status: 'all', page: 1 })
   const [results, setResults] = useState<Results>()
   const [detail, setDetail] = useState<Detail>()
@@ -31,6 +39,7 @@ export function Payables({ csrf, canCreate, canPay }: { csrf?: string; canCreate
   const [notice, setNotice] = useState('')
   const [attempt, setAttempt] = useState<PaymentFields>()
   const [paymentFormVersion, setPaymentFormVersion] = useState(0)
+  const [showCredit, setShowCredit] = useState(false)
 
   useEffect(() => {
     let active = true
@@ -51,6 +60,7 @@ export function Payables({ csrf, canCreate, canPay }: { csrf?: string; canCreate
     const result = await api<{ payable: Detail }>(`${path}${id}/`)
     setDetail(result.payable)
     setShowCreate(false)
+    setShowCredit(false)
   }
 
   function findOrders(search = '') {
@@ -99,6 +109,21 @@ export function Payables({ csrf, canCreate, canPay }: { csrf?: string; canCreate
     })
   }
 
+  function applyCredit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    if (!detail || busy) return
+    const data = new FormData(event.currentTarget)
+    void act(async () => {
+      await api(path + detail.id + '/credits/', csrf, {
+        return_id: Number(data.get('return_id')), reference: data.get('reference'), amount: data.get('amount'),
+      })
+      setShowCredit(false)
+      setNotice('Nota de crédito aplicada al saldo de la factura.')
+      refreshList()
+      await openDetail(detail.id)
+    })
+  }
+
   return <>
     {error && <p className="alert" role="alert">{error}</p>}
     {notice && <p className="notice" role="status">{notice}</p>}
@@ -131,10 +156,25 @@ export function Payables({ csrf, canCreate, canPay }: { csrf?: string; canCreate
       <dl className="closing-totals">
         <div><dt>Importe</dt><dd>{amount(detail.amount)}</dd></div>
         <div><dt>Abonado</dt><dd>{amount(detail.paid)}</dd></div>
+        <div><dt>Notas de crédito</dt><dd>{amount(detail.credited)}</dd></div>
         <div><dt>Saldo</dt><dd>{amount(detail.balance)}</dd></div>
         <div><dt>Vencimiento</dt><dd>{formatDay(detail.due_on)}</dd></div>
       </dl>
-      {canPay && detail.status !== 'settled' && <form className="finance-filters" key={`${detail.id}:${paymentFormVersion}`} onSubmit={pay}>
+      {canCredit && detail.creditable_returns.length > 0 && !showCredit && <button type="button"
+        disabled={busy || Boolean(attempt)} onClick={() => setShowCredit(true)}>Aplicar nota de crédito</button>}
+      {showCredit && <form className="finance-filters" onSubmit={applyCredit}>
+        <label>Devolución<select name="return_id" defaultValue="" required>
+          <option value="" disabled>Selecciona una devolución</option>
+          {detail.creditable_returns.map((row) => <option key={row.id} value={row.id}>
+            #{row.id} · {localDay.format(new Date(row.created_at))} · {row.reason}
+          </option>)}
+        </select></label>
+        <label>Número de nota de crédito<input name="reference" maxLength={80} required /></label>
+        <label>Importe (RD$)<input name="amount" type="number" min="0.01" max={detail.balance} step="0.01" required /></label>
+        <button className="primary" disabled={busy}>Aplicar al saldo</button>
+        <button type="button" disabled={busy} onClick={() => setShowCredit(false)}>Cancelar</button>
+      </form>}
+      {canPay && !showCredit && detail.status !== 'settled' && <form className="finance-filters" key={`${detail.id}:${paymentFormVersion}`} onSubmit={pay}>
         <label>Fecha del abono<input name="paid_on" type="date" required max={results?.today}
           defaultValue={attempt?.paid_on ?? results?.today} disabled={Boolean(attempt)} /></label>
         <label>Importe pagado (RD$)<input name="amount" type="number" min="0.01" max={detail.balance} step="0.01"
@@ -153,6 +193,14 @@ export function Payables({ csrf, canCreate, canPay }: { csrf?: string; canCreate
           <td>{payment.recorded_by_name}</td><td className="number">{amount(payment.amount)}</td>
         </tr>)}</tbody>
       </table></div> : <p className="empty">Todavía no hay abonos registrados.</p>}
+      {detail.credits.length > 0 && <div className="table-wrap"><table>
+        <caption>Notas de crédito aplicadas</caption>
+        <thead><tr><th>Fecha</th><th>Nota</th><th>Devolución</th><th className="number">Importe</th></tr></thead>
+        <tbody>{detail.credits.map((credit) => <tr key={credit.id}>
+          <td>{localDay.format(new Date(credit.created_at))}</td><td>{credit.reference}</td><td>#{credit.purchase_return_id}</td>
+          <td className="number">{amount(credit.amount)}</td>
+        </tr>)}</tbody>
+      </table></div>}
     </section>}
     <section className="panel">
       <header className="section-actions"><h2>Facturas por proveedor</h2>
@@ -165,11 +213,13 @@ export function Payables({ csrf, canCreate, canPay }: { csrf?: string; canCreate
         setError(''); setQuery({ q: String(form.get('q')), status: String(form.get('status')), page: 1 })
       }}>
         <label>Proveedor, factura u orden<input name="q" type="search" maxLength={140} /></label>
-        <label>Estado<select name="status"><option value="all">Todas</option>
+        <label>Estado o antigüedad<select name="status"><option value="all">Todas</option>
           {Object.entries(statuses).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+          <AgingOptions />
         </select></label>
         <button disabled={busy}>Consultar</button>
       </form>
+      {results && <AgingReport aging={results.aging} today={results.today} />}
       {!results ? !error && <p className="empty" role="status">Cargando cuentas…</p>
         : results.payables.length ? <div className="table-wrap"><table>
           <thead><tr><th>Proveedor</th><th>Factura</th><th>Vencimiento</th><th>Estado</th>

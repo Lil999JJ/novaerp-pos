@@ -9,27 +9,37 @@ const dateTime = new Intl.DateTimeFormat('es-DO', {
   dateStyle: 'medium', timeStyle: 'short', timeZone: 'America/Santo_Domingo',
 })
 const states = { open: 'Pendiente', partial: 'Parcial', received: 'Recibida' }
-const kinds = { opening: 'Saldo inicial', sale: 'Venta', receipt: 'Recepción de compra', adjustment: 'Ajuste por conteo', return: 'Devolución' }
+const kinds = {
+  opening: 'Saldo inicial', sale: 'Venta', receipt: 'Recepción de compra', adjustment: 'Ajuste por conteo',
+  return: 'Devolución de cliente', supplier_out: 'Devolución a proveedor',
+}
 
 type ProductOption = { id: number; name: string; sku: string; barcode?: string | null }
 type OrderSummary = {
   id: number; supplier_name: string; supplier_invoice_number: string; created_at: string; status: keyof typeof states; total: string
 }
-type OrderLine = { product_id: number; name: string; quantity: number; received: number; unit_cost: string }
+type OrderLine = {
+  product_id: number; name: string; quantity: number; received: number; unit_cost: string; returned: number; returnable: number
+}
 type PurchaseOrder = OrderSummary & {
   lines: OrderLine[]
   receipts: {
     id: number; created_at: string; received_by: string; delivery_note: string
     items: { product_id: number; quantity: number }[]
   }[]
+  supplier_returns: {
+    id: number; created_at: string; operator: string; reason: string
+    items: { product_id: number; quantity: number }[]
+  }[]
 }
 type ReceiptPayload = {
   reference: string; delivery_note: string; items: { product: number; quantity: number }[]
 }
+type ReturnPayload = { reference: string; reason: string; items: ReceiptPayload['items'] }
 type Movement = {
   id: number; created_at: string; kind: keyof typeof kinds; delta: number; balance: number
   sale_id: number | null; receipt_id: number | null; order_id: number | null; stock_count_id: number | null
-  return_id: number | null
+  return_id: number | null; purchase_return_id: number | null
   actor__username: string | null
 }
 type History = StockSnapshot & { movements: Movement[] }
@@ -39,8 +49,8 @@ const orderList = () => api<{ orders: OrderSummary[] }>('purchases/')
 const formatDate = (value: string) => dateTime.format(new Date(value))
 const formatMoney = (value: string) => money.format(Number(value))
 
-export function PurchasesPage({ csrf, products, canCreate, canReceive, onStockChange }: {
-  csrf?: string; products: ProductOption[]; canCreate: boolean; canReceive: boolean
+export function PurchasesPage({ csrf, products, canCreate, canReceive, canReturn, onStockChange }: {
+  csrf?: string; products: ProductOption[]; canCreate: boolean; canReceive: boolean; canReturn: boolean
   onStockChange: () => Promise<void>
 }) {
   const [orders, setOrders] = useState<OrderSummary[]>()
@@ -55,6 +65,8 @@ export function PurchasesPage({ csrf, products, canCreate, canReceive, onStockCh
   const [busy, setBusy] = useState(false)
   const [receiving, setReceiving] = useState(false)
   const [uncertainReceipt, setUncertainReceipt] = useState<ReceiptPayload>()
+  const [returning, setReturning] = useState(false)
+  const [uncertainReturn, setUncertainReturn] = useState<ReturnPayload>()
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
   const nextRow = useRef(1)
@@ -79,8 +91,10 @@ export function PurchasesPage({ csrf, products, canCreate, canReceive, onStockCh
     void act(async () => {
       setOrder((await orderDetails(id)).order)
       setReceiving(false)
+      setReturning(false)
       setShowInvoiceForm(false)
       setUncertainReceipt(undefined)
+      setUncertainReturn(undefined)
     })
   }
 
@@ -164,6 +178,41 @@ export function PurchasesPage({ csrf, products, canCreate, canReceive, onStockCh
     })
   }
 
+  function returnToSupplier(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    if (!order || busy) return
+    const form = new FormData(event.currentTarget)
+    const payload = uncertainReturn ?? {
+      reference: crypto.randomUUID(),
+      reason: String(form.get('reason')).trim(),
+      items: order.lines.map((line) => ({
+        product: line.product_id, quantity: Number(form.get('return-' + line.product_id)),
+      })).filter((item) => item.quantity > 0),
+    }
+    if (!payload.items.length || !payload.reason) {
+      setError('Indica las unidades y el motivo de la devolución.')
+      return
+    }
+    void act(async () => {
+      try {
+        await api(`purchases/${order.id}/returns/`, csrf, payload)
+      } catch (failure) {
+        if (!(failure instanceof ApiError) || failure.status >= 500 || uncertainReturn) {
+          setUncertainReturn(payload)
+        }
+        throw failure
+      }
+      setUncertainReturn(undefined)
+      setReturning(false)
+      setNotice('Devolución al proveedor registrada.')
+      const [detail, stock] = await Promise.allSettled([orderDetails(order.id), onStockChange()])
+      setOrder(detail.status === 'fulfilled' ? detail.value.order : undefined)
+      if (detail.status === 'rejected' || stock.status === 'rejected') {
+        setError('La devolución se guardó. Vuelve a abrir la orden o recarga la página para actualizar los datos.')
+      }
+    })
+  }
+
   return (
     <>
       {error && <p className="alert" role="alert">{error}</p>}
@@ -202,10 +251,10 @@ export function PurchasesPage({ csrf, products, canCreate, canReceive, onStockCh
         <div className="section-actions">
           <h2>Órdenes recientes</h2>
           {canCreate && !form && !showDraft && <div className="document-actions">
-            <button type="button" disabled={busy || receiving} onClick={() => { setOrder(undefined); setShowDraft(true) }}>
+            <button type="button" disabled={busy || receiving || returning} onClick={() => { setOrder(undefined); setShowDraft(true) }}>
               Borrador con IA
             </button>
-            <button className="primary" disabled={busy || receiving} onClick={() => {
+            <button className="primary" disabled={busy || receiving || returning} onClick={() => {
               setOrder(undefined); setSupplier(null); setRows([0]); setDraftLines({}); setDraftInvoiceNumber('')
               setForm(true); setError(''); setNotice('')
             }}>Nueva orden</button>
@@ -217,7 +266,7 @@ export function PurchasesPage({ csrf, products, canCreate, canReceive, onStockCh
           <tbody>{orders.map((item) => <tr key={item.id}>
             <td>#{item.id}</td><td>{item.supplier_name}</td><td>{item.supplier_invoice_number || '—'}</td><td>{formatDate(item.created_at)}</td>
             <td>{states[item.status]}</td><td className="number">{formatMoney(item.total)}</td>
-            <td><button disabled={busy || receiving || form} aria-label={'Ver orden ' + item.id} onClick={() => showOrder(item.id)}>Ver</button></td>
+            <td><button disabled={busy || receiving || returning || form} aria-label={'Ver orden ' + item.id} onClick={() => showOrder(item.id)}>Ver</button></td>
           </tr>)}</tbody>
         </table></div> : !error && <p className="empty">{orders ? 'Todavía no hay órdenes.' : 'Cargando órdenes…'}</p>}
       </section>
@@ -227,11 +276,13 @@ export function PurchasesPage({ csrf, products, canCreate, canReceive, onStockCh
             {order.supplier_invoice_number && <p>Factura {order.supplier_invoice_number}</p>}
           </div>
           <div className="document-actions">
-            {canCreate && !receiving && !showInvoiceForm && !order.supplier_invoice_number &&
+            {canCreate && !receiving && !returning && !showInvoiceForm && !order.supplier_invoice_number &&
               <button type="button" disabled={busy} onClick={() => setShowInvoiceForm(true)}>Asociar factura</button>}
-            {canReceive && !receiving && !showInvoiceForm && order.status !== 'received' && (
+            {canReceive && !receiving && !returning && !showInvoiceForm && order.status !== 'received' && (
               <button className="primary" disabled={busy} onClick={() => setReceiving(true)}>Recibir mercancía</button>
             )}
+            {canReturn && !receiving && !returning && !showInvoiceForm && order.lines.some((line) => line.returnable > 0) &&
+              <button type="button" disabled={busy} onClick={() => setReturning(true)}>Devolver al proveedor</button>}
           </div>
         </div>
         {showInvoiceForm && <form className="finance-filters" onSubmit={attachInvoice}>
@@ -242,11 +293,13 @@ export function PurchasesPage({ csrf, products, canCreate, canReceive, onStockCh
         <form onSubmit={receive} key={order.id + ':' + order.lines.map((line) => line.received).join(':')}>
           <div className="table-wrap"><table>
             <thead><tr><th>Producto</th><th className="number">Pedido</th><th className="number">Recibido</th>
-              <th className="number">Pendiente</th><th className="number">Costo unitario</th>{receiving && <th>Recibir ahora</th>}</tr></thead>
+              <th className="number">Devuelto</th><th className="number">Pendiente</th><th className="number">Costo unitario</th>
+              {receiving && <th>Recibir ahora</th>}</tr></thead>
             <tbody>{order.lines.map((line) => {
               const pending = line.quantity - line.received
               return <tr key={line.product_id}>
                 <td>{line.name}</td><td className="number">{line.quantity}</td><td className="number">{line.received}</td>
+                <td className="number">{line.returned}</td>
                 <td className="number">{pending}</td><td className="number">{formatMoney(line.unit_cost)}</td>
                 {receiving && <td>{pending > 0 && <input className="receive-quantity" name={'receive-' + line.product_id}
                   aria-label={'Unidades recibidas de ' + line.name} type="number" min="0" max={pending} defaultValue="0" disabled={busy || Boolean(uncertainReceipt)} />}</td>}
@@ -264,6 +317,22 @@ export function PurchasesPage({ csrf, products, canCreate, canReceive, onStockCh
             </div>
           </div>}
         </form>
+        {returning && <form className="receipt-history" onSubmit={returnToSupplier}>
+          <h3>Devolver mercancía</h3>
+          <div className="finance-filters">
+            {order.lines.filter((line) => line.returnable > 0).map((line) => <label key={line.product_id}>
+              {line.name} (hasta {line.returnable})
+              <input className="receive-quantity" aria-label={'Unidades a devolver de ' + line.name} name={'return-' + line.product_id}
+                type="number" min="0" max={line.returnable} defaultValue="0" disabled={busy || Boolean(uncertainReturn)} />
+            </label>)}
+            <label>Motivo<input name="reason" maxLength={240} required disabled={busy || Boolean(uncertainReturn)} /></label>
+            <button className="primary" disabled={busy}>{uncertainReturn ? 'Reintentar la misma devolución' : 'Registrar devolución'}</button>
+            <button type="button" disabled={busy} onClick={() => {
+              if (uncertainReturn) showOrder(order.id)
+              else setReturning(false)
+            }}>{uncertainReturn ? 'Consultar estado de la orden' : 'Cancelar'}</button>
+          </div>
+        </form>}
         {order.receipts.length > 0 && <div className="receipt-history">
           <h3>Recepciones recientes</h3>
           <ul>{order.receipts.map((receipt) => (
@@ -276,6 +345,17 @@ export function PurchasesPage({ csrf, products, canCreate, canReceive, onStockCh
               }).join(' · ')}</small>
             </li>
           ))}</ul>
+        </div>}
+        {order.supplier_returns.length > 0 && <div className="receipt-history">
+          <h3>Devoluciones recientes al proveedor</h3>
+          <ul>{order.supplier_returns.map((entry) => <li key={entry.id}>
+            <strong>#{entry.id}</strong> · {formatDate(entry.created_at)} · {entry.operator}
+            <small>{entry.reason}</small>
+            <small>{entry.items.map((item) => {
+              const line = order.lines.find((product) => product.product_id === item.product_id)
+              return item.quantity + ' × ' + (line?.name ?? '')
+            }).join(' · ')}</small>
+          </li>)}</ul>
         </div>}
       </section>}
     </>
@@ -319,7 +399,8 @@ export function StockMovements({ product, onClose, csrf, viewCounts, canRecord, 
         <thead><tr><th>Fecha</th><th>Tipo</th><th>Origen</th><th>Registrado por</th><th className="number">Unidades</th><th className="number">Saldo</th></tr></thead>
         <tbody>{data.movements.map((row) => <tr key={row.id}>
           <td>{formatDate(row.created_at)}</td><td>{kinds[row.kind]}</td>
-          <td>{row.sale_id ? 'Venta #' + row.sale_id : row.order_id ? 'Orden #' + row.order_id + ' · Recepción #' + row.receipt_id :
+          <td>{row.purchase_return_id ? 'Devolución a proveedor #' + row.purchase_return_id :
+            row.sale_id ? 'Venta #' + row.sale_id : row.order_id ? 'Orden #' + row.order_id + ' · Recepción #' + row.receipt_id :
             row.stock_count_id ? 'Conteo #' + row.stock_count_id : row.return_id ? 'Devolución #' + row.return_id : '—'}</td>
           <td>{row.actor__username ?? '—'}</td><td className="number">{row.delta > 0 ? '+' : ''}{row.delta}</td>
           <td className="number">{row.balance}</td>

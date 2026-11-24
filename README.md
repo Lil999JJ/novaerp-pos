@@ -138,6 +138,13 @@ con su fecha, método y referencia para calcular el saldo de la factura. Auditor
 puede consultar las cuentas y sus abonos. Ejecuta `setup_roles` después de migrar
 para habilitar los nuevos permisos en una base existente.
 
+Desde una orden en **Compras**, Supervisión puede devolver unidades recibidas
+que todavía estén disponibles en inventario. La devolución queda en el
+historial de la orden y genera una salida de inventario. Cuando el proveedor
+envía la nota de crédito, Finanzas o Supervisión puede registrarla en la cuenta
+por pagar de la misma orden. Se admite una nota por devolución, hasta el saldo
+pendiente de la factura.
+
 ## Cuentas por cobrar
 
 En **Caja**, Supervisión puede registrar una venta a crédito por el total con un
@@ -147,9 +154,15 @@ turno abierto y se incluyen en su cierre. Finanzas puede registrar medios sin
 efectivo. Auditoría dispone de acceso de lectura. Ejecuta `setup_roles` después
 de migrar una base existente.
 
-Las devoluciones a crédito reducen el saldo y se registran en el comprobante.
-Cuando el importe a devolver supera el saldo, queda por incorporar el reembolso
-de abonos ya cobrados.
+Las devoluciones a crédito reducen el saldo y permiten reembolsar abonos ya
+cobrados cuando el importe de la devolución supera ese saldo. El comprobante
+distingue ambos importes.
+
+**Cuentas por cobrar** y **Cuentas por pagar** muestran los saldos pendientes
+a la fecha actual de Santo Domingo. Los rangos son al día, 1 a 30 días,
+31 a 60 días, 61 a 90 días y más de 90 días de atraso. La búsqueda limita el
+resumen a las cuentas coincidentes. El filtro de antigüedad permite consultar
+el detalle de un rango.
 
 ## Despliegue
 

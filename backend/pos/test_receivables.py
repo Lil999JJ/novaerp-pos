@@ -142,3 +142,32 @@ class ReceivableTests(TestCase):
         report = self.client.get("/api/reports/sales/").json()
         self.assertEqual(Decimal(report["totals"]["refunded"]), Decimal("99.25"))
         self.assertEqual(Decimal(report["totals"]["net_sales"]), Decimal("118"))
+
+    def test_aging_uses_current_nonzero_balances_and_date_boundaries(self):
+        today = timezone.localdate()
+        self.client.force_login(self.supervisor)
+        self.post("/api/shift/", {"action": "open", "amount": "0"})
+        Product.objects.filter(pk=self.product.pk).update(stock=10)
+        for days in (0, 1, 15, 30, 31, 60, 61, 90, 91):
+            sale = self.post("/api/sales/", {
+                "reference": str(uuid4()), "credit_due_on": today.isoformat(), "customer_id": self.customer.pk,
+                "items": [{"product": self.product.pk, "quantity": 1}], "payments": [],
+            })
+            self.assertEqual(sale.status_code, 201, sale.json())
+            account = CustomerReceivable.objects.get(sale_id=sale.json()["sale"]["id"])
+            CustomerReceivable.objects.filter(pk=account.pk).update(due_on=today - timedelta(days=days))
+        settled = CustomerReceivable.objects.get(due_on=today - timedelta(days=15))
+        self.assertEqual(self.post(f"/api/receivables/{settled.pk}/", {
+            "request_id": str(uuid4()), "amount": "118", "method": "cash", "paid_on": today.isoformat(),
+        }).status_code, 201)
+        result = self.client.get("/api/receivables/", {"status": "over_90", "q": self.customer.name}).json()
+        self.assertEqual(len(result["accounts"]), 1)
+        self.assertEqual(result["accounts"][0]["due_on"], (today - timedelta(days=91)).isoformat())
+        self.assertEqual(result["aging"]["total"], "944.00")
+        self.assertEqual(result["aging"]["buckets"], {
+            "current": {"balance": "118.00", "count": 1},
+            "1_30": {"balance": "236.00", "count": 2},
+            "31_60": {"balance": "236.00", "count": 2},
+            "61_90": {"balance": "236.00", "count": 2},
+            "over_90": {"balance": "118.00", "count": 1},
+        })

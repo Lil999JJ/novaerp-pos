@@ -1,6 +1,7 @@
 import { useEffect, useState, type FormEvent } from 'react'
 import { api, ApiError, message } from './api'
 import { methods } from './payments'
+import { AgingOptions, AgingReport, type Aging } from './AgingReport'
 
 const path = 'receivables/'
 const statuses = { pending: 'Pendiente', overdue: 'Vencida', settled: 'Saldada' }
@@ -17,7 +18,7 @@ type Collection = { request_id: string; amount: string; method: string; referenc
 type Detail = Entry & { payments: (Omit<Collection, 'request_id' | 'method'> & {
   id: number; shift_id: number | null; method: keyof typeof methods; operator: string; refunded: string
 })[] }
-type Results = { accounts: Entry[]; has_next: boolean; today: string }
+type Results = { accounts: Entry[]; has_next: boolean; today: string; aging: Aging }
 
 export function Receivables({ csrf, canCollect, canCollectCash, onCollected }: {
   csrf?: string; canCollect: boolean; canCollectCash: boolean; onCollected: () => Promise<void>
@@ -116,11 +117,13 @@ export function Receivables({ csrf, canCollect, canCollectCash, onCollected }: {
         setError(''); setQuery({ q: String(form.get('q')), status: String(form.get('status')), page: 1 })
       }}>
         <label>Cliente o número de venta<input name="q" type="search" maxLength={140} /></label>
-        <label>Estado<select name="status"><option value="all">Todas</option>
+        <label>Estado o antigüedad<select name="status"><option value="all">Todas</option>
           {Object.entries(statuses).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+          <AgingOptions />
         </select></label>
         <button type="submit" disabled={busy}>Consultar</button>
       </form>
+      {results && <AgingReport aging={results.aging} today={results.today} />}
       {!results ? !error && <p className="empty" role="status">Cargando cuentas…</p>
         : results.accounts.length ? <div className="table-wrap"><table>
           <thead><tr><th>Cliente</th><th>Venta</th><th>Vencimiento</th><th>Estado</th><th className="number">Saldo</th><th aria-label="Acciones" /></tr></thead>

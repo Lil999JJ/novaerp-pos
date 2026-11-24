@@ -121,6 +121,8 @@ def user_data(user):
         "view_purchases": user.has_perm("pos.view_purchaseorder"),
         "add_purchase": user.has_perms(("pos.add_purchaseorder", "pos.view_supplier")),
         "receive_purchase": user.has_perm("pos.add_purchasereceipt"),
+        "return_purchase": user.has_perm("pos.add_purchasereturn"),
+        "add_supplier_credit": user.has_perm("pos.add_suppliercreditnote"),
         "view_movements": user.has_perm("pos.view_stockmovement"),
         "view_stock_counts": user.has_perm("pos.view_stockcount"),
         "add_stock_count": user.has_perm("pos.add_stockcount"),
