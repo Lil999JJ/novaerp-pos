@@ -8,7 +8,9 @@ from django.conf import settings
 from django.core.cache import cache
 from django.http import JsonResponse
 
-from .models import Supplier
+from django.db.models import Q
+
+from .models import Product, Supplier
 from .views import ZERO, endpoint, error, money
 
 
@@ -108,6 +110,15 @@ def normalize_draft(data):
             "quantity": int(quantity) if re.fullmatch(r"[0-9]{1,5}", quantity) and 1 <= int(quantity) <= 10000 else None,
             "unit_cost": f"{price:.2f}" if price > ZERO else "",
         })
+    codes = {line["code"] for line in lines if line["code"]}
+    matches = {code: [] for code in codes}
+    if codes:
+        products = Product.objects.filter(Q(sku__in=codes) | Q(barcode__in=codes)).order_by("pk")
+        for product in products.values("id", "sku", "barcode", "name", "active"):
+            for code in {product["sku"], product["barcode"]} & codes:
+                matches[code].append(product)
+    for line in lines:
+        line["catalog_matches"] = matches.get(line["code"], [])
     return {
         "supplier": supplier, "supplier_name": clean_text(data.get("supplier_name"), 140),
         "invoice_number": clean_text(data.get("invoice_number"), 80),

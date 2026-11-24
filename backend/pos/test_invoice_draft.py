@@ -6,7 +6,7 @@ from django.core.cache import cache
 from django.test import Client, TestCase, override_settings
 
 from .invoice_draft import MAX_BYTES, request_gemini
-from .models import PurchaseOrder, StockMovement, Supplier
+from .models import Product, PurchaseOrder, StockMovement, Supplier
 
 
 @override_settings(GEMINI_API_KEY="mock-credential", NOVAERP_GEMINI_MODEL="gemini-3.5-flash")
@@ -60,6 +60,39 @@ class InvoiceDraftTests(TestCase):
         self.assertIsNone(draft["lines"][1]["quantity"])
         self.assertEqual(response["Cache-Control"], "no-store")
         self.assertFalse(PurchaseOrder.objects.exists())
+        self.assertFalse(StockMovement.objects.exists())
+
+    @patch("pos.invoice_draft.request_gemini")
+    def test_catalog_matches_flag_ambiguity_and_require_permission_to_create(self, provider):
+        self.allow_purchases()
+        supplier = Supplier.objects.create(name="Proveedor ficticio", document="123456789")
+        coffee = Product.objects.create(sku="CAF-01", barcode="100001", name="Café", price="170")
+        archived = Product.objects.create(sku="RET-01", name="Archivado", price="150", active=False)
+        duplicate_code = Product.objects.create(sku="OTRO", barcode="CAF-01", name="Otro café", price="160")
+        provider.return_value = {
+            "supplier_document": supplier.document, "currency": "DOP",
+            "lines": [{"description": "Artículo", "code": code, "quantity": "2", "unit_cost": "80"}
+                      for code in ("100001", "CAF-01", "RET-01", "NUEVO", "")],
+        }
+        draft = self.client.post(self.path, b"%PDF-test", content_type="application/pdf").json()["draft"]
+        self.assertEqual([[item["id"] for item in row["catalog_matches"]] for row in draft["lines"]],
+                         [[coffee.pk], [coffee.pk, duplicate_code.pk], [archived.pk], [], []])
+        self.assertFalse(draft["lines"][2]["catalog_matches"][0]["active"])
+        self.assertEqual(Product.objects.count(), 3)
+
+        payload = {"sku": "NUEVO", "name": "Artículo", "price": "120", "tax_rate": "18", "stock": 0}
+        self.assertEqual(self.client.post("/api/products/", payload, content_type="application/json").status_code, 403)
+        self.user.user_permissions.add(Permission.objects.get(content_type__app_label="pos", codename="add_product"))
+        response = self.client.post("/api/products/", payload, content_type="application/json")
+        self.assertEqual(response.status_code, 201, response.json())
+        product = response.json()["product"]
+        self.assertEqual((product["price"], product["stock"]), ("120.00", 0))
+        self.assertEqual(self.client.post("/api/products/", payload, content_type="application/json").status_code, 409)
+        order = self.client.post("/api/purchases/", {
+            "supplier_id": supplier.pk, "items": [{"product": product["id"], "quantity": 2, "unit_cost": "80"}],
+        }, content_type="application/json")
+        self.assertEqual(order.status_code, 201, order.json())
+        self.assertEqual(PurchaseOrder.objects.get().lines.get().unit_cost, 80)
         self.assertFalse(StockMovement.objects.exists())
 
     @patch("pos.invoice_draft.http.client.HTTPSConnection")

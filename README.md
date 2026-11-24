@@ -120,6 +120,13 @@ hasta 5 MB y pasar los campos leídos al formulario de una nueva orden. El usuar
 revisa proveedor, productos, cantidades y costos antes de guardar. Django envía el
 documento a Google Gemini cuando el usuario pulsa **Analizar con Gemini**.
 
+Una coincidencia única por SKU o código de barras con un producto activo
+se selecciona en la orden. Si el código coincide con varios productos o con
+uno inactivo, la línea queda pendiente de revisión. Con permiso de alta en
+Inventario, se puede registrar un producto nuevo desde la orden. Se confirma
+el precio de venta y el ITBIS en su propio formulario. El costo de compra
+queda en la orden, y las unidades solo entran al inventario al recibirlas.
+
 La orden admite un número de factura opcional, que se precarga desde el borrador
 o se vincula después con **Asociar factura**. Un mismo proveedor puede registrar
 cada número una sola vez. El número queda visible en el listado y el detalle.

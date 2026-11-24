@@ -235,7 +235,7 @@ def products(request):
                 )
     except IntegrityError:
         return error("El SKU o código de barras ya existe.", 409)
-    return JsonResponse({"id": product.id}, status=201)
+    return JsonResponse({"id": product.id, "product": {field: getattr(product, field) for field in PRODUCT_FIELDS}}, status=201)
 
 
 @endpoint("POST")

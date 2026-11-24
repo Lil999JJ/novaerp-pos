@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { api, ApiError, message } from './api'
 import { CustomerPicker, type Customer } from './Commerce'
 import { StockCounts, type StockSnapshot } from './StockCounts'
-import { InvoiceDraftPanel, type InvoiceDraft, type InvoiceLine } from './InvoiceDraft'
+import { InvoiceDraftPanel, type InvoiceDraft, type InvoiceLine, type InvoiceProduct } from './InvoiceDraft'
 
 const money = new Intl.NumberFormat('es-DO', { style: 'currency', currency: 'DOP' })
 const dateTime = new Intl.DateTimeFormat('es-DO', {
@@ -14,7 +14,7 @@ const kinds = {
   return: 'Devolución de cliente', supplier_out: 'Devolución a proveedor',
 }
 
-type ProductOption = { id: number; name: string; sku: string; barcode?: string | null }
+type ProductOption = Pick<InvoiceProduct, 'id' | 'name' | 'sku'> & { barcode?: string | null }
 type OrderSummary = {
   id: number; supplier_name: string; supplier_invoice_number: string; created_at: string; status: keyof typeof states; total: string
 }
@@ -49,8 +49,8 @@ const orderList = () => api<{ orders: OrderSummary[] }>('purchases/')
 const formatDate = (value: string) => dateTime.format(new Date(value))
 const formatMoney = (value: string) => money.format(Number(value))
 
-export function PurchasesPage({ csrf, products, canCreate, canReceive, canReturn, onStockChange }: {
-  csrf?: string; products: ProductOption[]; canCreate: boolean; canReceive: boolean; canReturn: boolean
+export function PurchasesPage({ csrf, products, canCreate, canReceive, canReturn, canAddProduct, onStockChange }: {
+  csrf?: string; products: ProductOption[]; canCreate: boolean; canReceive: boolean; canReturn: boolean; canAddProduct: boolean
   onStockChange: () => Promise<void>
 }) {
   const [orders, setOrders] = useState<OrderSummary[]>()
@@ -58,6 +58,9 @@ export function PurchasesPage({ csrf, products, canCreate, canReceive, canReturn
   const [form, setForm] = useState(false)
   const [showDraft, setShowDraft] = useState(false)
   const [draftLines, setDraftLines] = useState<Record<number, InvoiceLine>>({})
+  const [selectedProducts, setSelectedProducts] = useState<Record<number, string>>({})
+  const [createdProducts, setCreatedProducts] = useState<InvoiceProduct[]>([])
+  const [productRow, setProductRow] = useState<number>()
   const [draftInvoiceNumber, setDraftInvoiceNumber] = useState('')
   const [showInvoiceForm, setShowInvoiceForm] = useState(false)
   const [supplier, setSupplier] = useState<Customer | null>(null)
@@ -71,6 +74,9 @@ export function PurchasesPage({ csrf, products, canCreate, canReceive, canReturn
   const [notice, setNotice] = useState('')
   const nextRow = useRef(1)
   const orderHeading = useRef<HTMLHeadingElement>(null)
+  const productName = useRef<HTMLInputElement>(null)
+  const catalog = [...products, ...createdProducts.filter((entry) => !products.some((product) => product.id === entry.id))]
+  const productDraft = productRow === undefined ? undefined : draftLines[productRow]
 
   useEffect(() => {
     let current = true
@@ -79,6 +85,7 @@ export function PurchasesPage({ csrf, products, canCreate, canReceive, canReturn
     return () => { current = false }
   }, [])
   useEffect(() => { if (order) orderHeading.current?.focus() }, [order])
+  useEffect(() => { if (productRow !== undefined) productName.current?.focus() }, [productRow])
 
   async function act(operation: () => Promise<void>) {
     setBusy(true)
@@ -103,6 +110,10 @@ export function PurchasesPage({ csrf, products, canCreate, canReceive, canReturn
       ...line, unit_cost: draft.currency === 'DOP' ? line.unit_cost : '',
     }] as const)
     setDraftLines(Object.fromEntries(lines))
+    setSelectedProducts(Object.fromEntries(lines.flatMap(([id, line]) => {
+      const [match] = line.catalog_matches
+      return line.catalog_matches.length === 1 && match.active ? [[id, String(match.id)]] : []
+    })))
     setRows(lines.map(([id]) => id))
     setSupplier(draft.supplier ? { ...draft.supplier, email: '', phone: '' } : null)
     setDraftInvoiceNumber(draft.invoice_number)
@@ -113,7 +124,7 @@ export function PurchasesPage({ csrf, products, canCreate, canReceive, canReturn
 
   function createOrder(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
-    if (!supplier) return
+    if (!supplier || busy || productRow !== undefined) return
     const data = new FormData(event.currentTarget)
     const items = rows.map((row) => ({
       product: Number(data.get('product-' + row)), quantity: Number(data.get('quantity-' + row)),
@@ -132,6 +143,24 @@ export function PurchasesPage({ csrf, products, canCreate, canReceive, canReturn
       const [detail, list] = await Promise.all([orderDetails(id), orderList()])
       setOrder(detail.order)
       setOrders(list.orders)
+    })
+  }
+
+  function registerInvoiceProduct(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    if (productRow === undefined || busy || !canAddProduct) return
+    const data = Object.fromEntries(new FormData(event.currentTarget))
+    void act(async () => {
+      const { product } = await api<{ product: InvoiceProduct }>('products/', csrf, { ...data, stock: 0 })
+      setCreatedProducts((current) => [...current, product])
+      setSelectedProducts((current) => ({ ...current, [productRow]: String(product.id) }))
+      setProductRow(undefined)
+      setNotice('Producto registrado y seleccionado en la orden.')
+      try {
+        await onStockChange()
+      } catch {
+        setError('El producto se guardó. Recarga la página cuando termines la orden para actualizar el catálogo general.')
+      }
     })
   }
 
@@ -218,34 +247,62 @@ export function PurchasesPage({ csrf, products, canCreate, canReceive, canReturn
       {error && <p className="alert" role="alert">{error}</p>}
       {notice && <p className="notice" role="status">{notice}</p>}
       {showDraft && <InvoiceDraftPanel csrf={csrf} onUse={useDraft} onClose={() => setShowDraft(false)} />}
+      {productDraft && <form className="panel" onSubmit={registerInvoiceProduct}>
+        <h2>Registrar producto de la factura</h2>
+        <p>El inventario aumenta cuando recibas la mercancía.</p>
+        <div className="finance-filters">
+          <label>Nombre<input ref={productName} name="name" maxLength={140} defaultValue={productDraft.description.slice(0, 140)} required /></label>
+          <label>SKU<input name="sku" maxLength={48} defaultValue={productDraft.code} required /></label>
+          <label>Código de barras<input name="barcode" maxLength={48} /></label>
+          <label>Precio de venta (RD$)<input name="price" type="number" min="0.01" step="0.01" required /></label>
+          <label>ITBIS (%)<input name="tax_rate" type="number" min="0" max="100" step="0.01" required /></label>
+          <button className="primary" disabled={busy}>Guardar y seleccionar</button>
+          <button type="button" disabled={busy} onClick={() => setProductRow(undefined)}>Cancelar registro</button>
+        </div>
+      </form>}
       {form && <form className="panel" onSubmit={createOrder}>
         <h2>Nueva orden de compra</h2>
+        <fieldset disabled={productRow !== undefined || busy}>
         <div className="purchase-supplier"><CustomerPicker directory="suppliers" customer={supplier} onSelect={setSupplier} /></div>
         <div className="purchase-supplier">
           <label>Número de factura del proveedor (opcional)<input name="invoice" maxLength={80} defaultValue={draftInvoiceNumber} /></label>
         </div>
         {rows.map((row) => {
           const suggested = draftLines[row]
-          const matches = suggested?.code ? products.filter((value) => value.sku === suggested.code || value.barcode === suggested.code) : []
+          const matches = suggested?.catalog_matches ?? []
+          const newMatch = suggested?.code && createdProducts.find((value) => value.sku === suggested.code || value.barcode === suggested.code)
+          const similar = suggested?.description && !matches.length && !newMatch
+            ? catalog.find((value) => value.name.toLocaleLowerCase('es-DO') === suggested.description.toLocaleLowerCase('es-DO'))
+            : undefined
           return <div className="purchase-line-form" key={row}>
           <label>Producto{suggested?.description && <small>En factura {suggested.description}</small>}
-            <select name={'product-' + row} defaultValue={matches.length === 1 ? matches[0].id : ''} required>
+            {matches.length > 1 && <small>El código coincide con varios productos. Verifica cuál corresponde.</small>}
+            {matches.length === 1 && !matches[0].active && <small>El código pertenece a un producto inactivo.</small>}
+            {newMatch && <small>Ya se registró {newMatch.name} con ese código.</small>}
+            {similar && <small>Revisa el producto del catálogo {similar.name} · {similar.sku}.</small>}
+            <select name={'product-' + row} value={selectedProducts[row] ?? ''}
+              onChange={(event) => setSelectedProducts({ ...selectedProducts, [row]: event.target.value })} required>
             <option value="" disabled>Selecciona un producto</option>
-            {products.map((value) => <option key={value.id} value={value.id}>{value.name} · {value.sku}</option>)}
+            {catalog.map((value) => <option key={value.id} value={value.id}>{value.name} · {value.sku}</option>)}
           </select></label>
           <label>Cantidad<input type="number" name={'quantity-' + row} min="1" max="10000"
             defaultValue={suggested ? suggested.quantity ?? '' : 1} required /></label>
           <label>Costo unitario<input type="number" name={'cost-' + row} min="0.01" step="0.01" defaultValue={suggested?.unit_cost} required /></label>
-          {rows.length > 1 && <button type="button" disabled={busy} onClick={() => setRows((old) => old.filter((id) => id !== row))}>Quitar línea</button>}
+          <div className="document-actions">
+            {canAddProduct && suggested && !matches.length && !newMatch && !selectedProducts[row] &&
+              <button type="button" onClick={() => setProductRow(row)}>Preparar producto nuevo</button>}
+            {rows.length > 1 && <button type="button" disabled={busy} onClick={() => setRows((old) => old.filter((id) => id !== row))}>Quitar línea</button>}
+          </div>
         </div>})}
         <div className="document-actions">
           <button type="button" disabled={busy || rows.length >= 100} onClick={() => {
             const row = nextRow.current++
             setRows((previous) => [...previous, row])
           }}>Agregar producto</button>
-          <button className="primary" disabled={busy || !supplier || !products.length}>Guardar orden</button>
+          <button className="primary" disabled={busy || !supplier || !catalog.length}>Guardar orden</button>
           <button type="button" disabled={busy} onClick={() => setForm(false)}>Cancelar</button>
         </div>
+        </fieldset>
       </form>}
       <section className="panel">
         <div className="section-actions">
@@ -255,7 +312,7 @@ export function PurchasesPage({ csrf, products, canCreate, canReceive, canReturn
               Borrador con IA
             </button>
             <button className="primary" disabled={busy || receiving || returning} onClick={() => {
-              setOrder(undefined); setSupplier(null); setRows([0]); setDraftLines({}); setDraftInvoiceNumber('')
+              setOrder(undefined); setSupplier(null); setRows([0]); setDraftLines({}); setSelectedProducts({}); setDraftInvoiceNumber('')
               setForm(true); setError(''); setNotice('')
             }}>Nueva orden</button>
           </div>}

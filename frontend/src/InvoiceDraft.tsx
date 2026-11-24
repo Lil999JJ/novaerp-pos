@@ -2,7 +2,10 @@ import { useState, type FormEvent } from 'react'
 import { message, upload } from './api'
 import type { Customer } from './Commerce'
 
-export type InvoiceLine = { description: string; code: string; quantity: number | null; unit_cost: string }
+export type InvoiceProduct = { id: number; name: string; sku: string; barcode: string | null; active: boolean }
+export type InvoiceLine = {
+  description: string; code: string; quantity: number | null; unit_cost: string; catalog_matches: InvoiceProduct[]
+}
 export type InvoiceDraft = {
   supplier: Pick<Customer, 'id' | 'name' | 'document'> | null
   supplier_name: string; invoice_number: string; currency: string; lines: InvoiceLine[]
@@ -50,9 +53,11 @@ export function InvoiceDraftPanel({ csrf, onUse, onClose }: {
       <p>Moneda {draft.currency || 'sin identificar'}. Revisa los datos contra el documento original.</p>
       {draft.currency !== 'DOP' && <p className="alert">La orden de compra usa RD$. Verifica la moneda y los costos antes de completar la orden.</p>}
       <div className="table-wrap"><table>
-        <thead><tr><th>Descripción</th><th>Código</th><th>Cantidad</th><th>Costo unitario antes de impuestos</th></tr></thead>
+        <thead><tr><th>Descripción</th><th>Código</th><th>Cantidad</th><th>Costo unitario antes de impuestos</th><th>Catálogo</th></tr></thead>
         <tbody>{draft.lines.map((line, index) => <tr key={index}>
           <td>{line.description || '—'}</td><td>{line.code || '—'}</td><td>{line.quantity ?? '—'}</td><td>{line.unit_cost || '—'}</td>
+          <td>{line.catalog_matches.length ? line.catalog_matches.map((match) =>
+            match.name + (match.active ? '' : ' (inactivo)')).join(' · ') : line.code ? 'Sin coincidencia' : 'Sin código'}</td>
         </tr>)}</tbody>
       </table></div>
       <button type="button" className="primary" onClick={() => onUse(draft)}>Pasar al formulario</button>

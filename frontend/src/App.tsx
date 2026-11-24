@@ -587,7 +587,8 @@ function App() {
         {page === 'Clientes' && <CustomersPage csrf={csrf} canAdd={user.add_customer} canEdit={user.change_customer} />}
         {page === 'Proveedores' && <CustomersPage directory="suppliers" csrf={csrf} canAdd={user.add_supplier} canEdit={user.change_supplier} />}
         {page === 'Compras' && <PurchasesPage csrf={csrf} products={activeProducts}
-          canCreate={user.add_purchase} canReceive={user.receive_purchase} canReturn={user.return_purchase} onStockChange={refreshProducts} />}
+          canCreate={user.add_purchase} canReceive={user.receive_purchase} canReturn={user.return_purchase}
+          canAddProduct={user.manage_inventory} onStockChange={refreshProducts} />}
         {page === 'Cuentas por pagar' && user.view_payables && <Payables csrf={csrf} canCreate={user.add_payable}
           canPay={user.add_payable_payment} canCredit={user.add_supplier_credit} />}
         {page === 'Cuentas por cobrar' && user.view_receivables && <Receivables csrf={csrf}
