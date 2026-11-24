@@ -384,8 +384,37 @@ html:has(.register-drawer[open]) { overflow: hidden; scrollbar-gutter: stable; }
 .sales-history .sales-date-inline { display: none; white-space: normal; }
 .sales-pagination, .sales-history-state { padding: 12px 16px; }
 .sales-pagination { align-items: center; border-top: 1px solid var(--app-line); }
-.sales-workspace .receipt { min-width: 0; overflow-wrap: anywhere; }
-.sales-workspace .receipt-actions { flex-wrap: wrap; margin: 14px 0 0; }
+.sales-ticket { min-width: 0; overflow-wrap: anywhere; }
+.sales-ticket-header { display: grid; justify-items: center; gap: 4px; text-align: center; padding-bottom: 14px; }
+.sales-ticket-mark { display: inline-flex; align-items: center; gap: 6px; color: var(--app-accent-strong); font-weight: 700; }
+.sales-ticket-header h2 { font-size: 1.25rem; }
+.sales-ticket-header time { color: var(--app-muted); font-size: .82rem; }
+.sales-ticket :is(dl,dd) { margin: 0; }
+.sales-ticket :is(.sales-ticket-meta,.sales-ticket-totals,.sales-ticket-cash) > div,
+.sales-ticket-payment-line { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; }
+.sales-ticket :is(dl,.sales-ticket-payment-line) :is(dd,span) { text-align: right; font-variant-numeric: tabular-nums; }
+.sales-ticket-meta { display: grid; gap: 4px; padding: 8px 0; border-top: 1px dashed var(--app-line); font-size: .83rem; }
+.sales-ticket-meta dt, .sales-ticket-cash dt { color: var(--app-muted); }
+.sales-ticket-lines { border-top: 1px solid var(--app-line); }
+.sales-ticket-lines :is(th,td) { padding: 8px 4px; vertical-align: top; }
+.sales-ticket-lines thead th { background: var(--app-ground); white-space: nowrap; }
+.sales-ticket-lines tbody th { color: var(--app-ink); font-size: inherit; font-weight: 600; }
+.sales-ticket-lines small { display: block; margin-top: 2px; font-weight: 400; }
+.sales-ticket-lines :is(th,td):first-child { padding-inline-start: 0; }
+.sales-ticket-lines :is(th,td):last-child { padding-inline-end: 0; }
+.sales-ticket-totals { display: grid; gap: 5px; padding: 12px 0; font-size: .85rem; }
+.sales-ticket-totals .sales-ticket-total {
+  padding: 8px 10px; margin-top: 3px; border: 1px solid var(--app-line); border-radius: 7px;
+  background: var(--app-accent-wash); color: var(--app-ink); font-size: 1.05rem; font-weight: 700;
+}
+.sales-ticket-total dd { font-size: 1.22rem; }
+.sales-ticket-payment, .sales-ticket-credit { border-top: 1px dashed var(--app-line); padding-top: 9px; }
+.sales-ticket-payment h3 { margin: 0 0 5px; font-size: .85rem; }
+.sales-ticket-payment ul { display: grid; gap: 8px; margin: 0; padding: 0; list-style: none; }
+.sales-ticket-payment-line { font-size: .88rem; }
+.sales-ticket-cash { display: grid; gap: 2px; padding-top: 4px; font-size: .79rem; }
+.sales-ticket .receipt-actions { flex-wrap: wrap; margin: 14px 0 0; border-top: 1px solid var(--app-line); padding-top: 10px; }
+.sales-ticket .receipt-actions button { display: inline-flex; align-items: center; gap: 5px; font-size: .8rem; }
 @media screen and (min-width: 1160px) {
   .sales-workspace:has(.receipt) { display: grid; grid-template-columns: minmax(0,1fr) minmax(300px,360px); gap: 16px; align-items: start; }
   .sales-workspace:has(.receipt) > :not(.sales-history,.receipt) { grid-column: 1 / -1; }
@@ -420,4 +449,15 @@ html:has(.register-drawer[open]) { overflow: hidden; scrollbar-gutter: stable; }
   }
   .operations-workspace :is(.receipt,.shift-report,.return-document).panel { border: 0; color: #000; }
   .operations-workspace :is(.receipt,.shift-report,.return-document) :is(p,small,th) { color: #000; }
+  .operations-workspace .sales-ticket { max-width: 100%; background: #fff; border-radius: 0; }
+  .sales-ticket :is(.sales-ticket-mark,.sales-ticket-header time,dt) { color: #000; }
+  .sales-ticket-header { padding-bottom: 5px; }
+  .sales-ticket-header h2 { font-size: 10pt; }
+  .sales-ticket-header time, .sales-ticket-meta, .sales-ticket-payment-line, .sales-ticket-cash { font-size: 8.5pt; }
+  .sales-ticket-lines { font-size: 8.5pt; }
+  .sales-ticket-lines thead th { background: transparent; color: #000; font-size: 8pt; }
+  .sales-ticket-lines :is(th,td) { padding: 4px 2px; }
+  .sales-ticket-lines tr, .sales-ticket-payment li { break-inside: avoid; }
+  .sales-ticket-totals .sales-ticket-total { border: 0; border-top: 1px solid #000; border-radius: 0; padding: 5px 0 0; background: transparent; color: #000; }
+  .sales-ticket-total dd { font-size: 11pt; }
 }

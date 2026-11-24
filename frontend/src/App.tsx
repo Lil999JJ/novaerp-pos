@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from 'react'
 import {
   ArrowDown, Banknote, Barcode, Boxes, ChartNoAxesCombined, CreditCard, FileText, Landmark,
-  LogOut, Menu, Minus, Moon, PackageOpen, Plus, ReceiptText, Search, ShoppingBag, ShoppingBasket,
+  LogOut, Menu, Minus, Moon, PackageOpen, Plus, Printer, ReceiptText, Search, ShoppingBag, ShoppingBasket,
   Store, Sun, Truck, UsersRound, Wallet, X,
 } from 'lucide-react'
 import { api as request, ApiError, message } from './api'
@@ -846,25 +846,49 @@ function App() {
           csrf={csrf} viewCounts={user.view_stock_counts} canRecord={user.add_stock_count}
           canReview={user.review_stock_count} onStockChange={refreshProducts}
           onClose={() => setMovementProduct(undefined)} />}
-        {receipt && <section className="panel receipt" id="sale-receipt" aria-labelledby="sale-receipt-title">
-          <h2 id="sale-receipt-title" ref={receiptHeading} tabIndex={-1}>Ticket interno #{receipt.id}</h2><p>{date.format(new Date(receipt.created_at))}</p>
-          {receipt.customer_name && <p>{receipt.customer_name}</p>}
-          {receipt.quote_id && <p>Cotización #{receipt.quote_id}</p>}
-          {receipt.lines.map((line, index) => <p key={index}>{line.quantity} × {line.name} · {currency.format(Number(line.unit_price))}</p>)}
-          <p>Subtotal {formatAmount(receipt.subtotal)} · ITBIS {formatAmount(receipt.tax)}</p>
-          <strong>Total {formatAmount(receipt.total)}</strong>
-          {receipt.credit_due_on && <p>Venta a crédito · Vence {dateOnly.format(new Date(receipt.credit_due_on))}</p>}
-          <ul className="ticket-payments">{receipt.payments.map((payment, index) => (
-            <li key={index}>
-              {methods[payment.method]} · {formatAmount(payment.amount)}
-              {payment.voided ? ' · Anulado sin reembolso' : payment.pending && ' · Pendiente de verificación'}
+        {receipt && <section className="panel receipt sales-ticket" id="sale-receipt" aria-labelledby="sale-receipt-title">
+          <header className="sales-ticket-header">
+            <span className="sales-ticket-mark"><ReceiptText size={19} aria-hidden="true" />NovaERP</span>
+            <h2 id="sale-receipt-title" ref={receiptHeading} tabIndex={-1}>Ticket interno #{receipt.id}</h2>
+            <time dateTime={receipt.created_at}>{date.format(new Date(receipt.created_at))}</time>
+          </header>
+          {(receipt.customer_name || receipt.quote_id) && <dl className="sales-ticket-meta">
+            {receipt.customer_name && <div><dt>Cliente</dt><dd>{receipt.customer_name}</dd></div>}
+            {receipt.quote_id && <div><dt>Cotización</dt><dd>#{receipt.quote_id}</dd></div>}
+          </dl>}
+          <table className="sales-ticket-lines" aria-label="Artículos antes de impuestos">
+            <thead><tr><th scope="col">Artículo</th><th scope="col" className="number">Cant.</th><th scope="col" className="number">Importe</th></tr></thead>
+            <tbody>{receipt.lines.map((line, index) => <tr key={index}>
+              <th scope="row">{line.name}<small>{formatAmount(line.unit_price)} c/u</small></th>
+              <td className="number">{line.quantity}</td>
+              <td className="number">{currency.format(Math.round(Number(line.unit_price) * 100) * line.quantity / 100)}</td>
+            </tr>)}</tbody>
+          </table>
+          <dl className="sales-ticket-totals">
+            <div><dt>Subtotal</dt><dd>{formatAmount(receipt.subtotal)}</dd></div>
+            <div><dt>ITBIS</dt><dd>{formatAmount(receipt.tax)}</dd></div>
+            <div className="sales-ticket-total"><dt>Total</dt><dd>{formatAmount(receipt.total)}</dd></div>
+          </dl>
+          {receipt.credit_due_on && <p className="sales-ticket-credit">
+            <strong>Venta a crédito</strong> · Vence <time dateTime={receipt.credit_due_on}>{dateOnly.format(new Date(receipt.credit_due_on))}</time>
+          </p>}
+          {receipt.payments.length > 0 && <section className="sales-ticket-payment" aria-label="Pagos del ticket">
+            <h3>Pagos</h3>
+            <ul>{receipt.payments.map((payment, index) => <li key={index}>
+              <div className="sales-ticket-payment-line"><strong>{methods[payment.method]}</strong><span>{formatAmount(payment.amount)}</span></div>
+              {payment.voided ? <small>Anulado sin reembolso</small> : payment.pending && <small>Pendiente de verificación</small>}
               {payment.cash_received != null && payment.cash_change != null && (
-                <small>Recibido {formatAmount(payment.cash_received)} · Cambio {formatAmount(payment.cash_change)}</small>
+                <dl className="sales-ticket-cash">
+                  <div><dt>Recibido</dt><dd>{formatAmount(payment.cash_received)}</dd></div>
+                  <div><dt>Cambio</dt><dd>{formatAmount(payment.cash_change)}</dd></div>
+                </dl>
               )}
-            </li>
-          ))}</ul>
+            </li>)}</ul>
+          </section>}
           <div className="receipt-actions">
-            {(!showReturns || page !== 'Ventas') && <button onClick={() => window.print()}>Imprimir ticket</button>}
+            {(!showReturns || page !== 'Ventas') && <button type="button" onClick={() => window.print()}>
+              <Printer size={15} aria-hidden="true" />Imprimir ticket
+            </button>}
             {page === 'Ventas' && <button aria-expanded={showReturns} aria-controls={showReturns ? 'sale-return-panel' : undefined}
               onClick={() => setShowReturns((visible) => !visible)}>
               {showReturns ? 'Ocultar devoluciones' : 'Devoluciones y anulaciones'}
