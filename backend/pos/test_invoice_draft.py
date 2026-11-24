@@ -5,6 +5,7 @@ from django.contrib.auth.models import Permission, User
 from django.core.cache import cache
 from django.test import Client, TestCase, override_settings
 
+from .gemini import CONNECT_TIMEOUT, RESPONSE_TIMEOUT, ExtractionError
 from .invoice_draft import MAX_BYTES, request_gemini
 from .models import Product, PurchaseOrder, StockMovement, Supplier
 
@@ -112,4 +113,21 @@ class InvoiceDraftTests(TestCase):
         self.assertIn(b"inlineData", payload)
         self.assertNotIn(b"mock-credential", payload)
         self.assertEqual(json.loads(payload)["generationConfig"]["thinkingConfig"], {"thinkingLevel": "minimal"})
+        connect.assert_called_once_with("generativelanguage.googleapis.com", timeout=CONNECT_TIMEOUT)
+        connection.connect.assert_called_once()
+        connection.sock.settimeout.assert_called_once_with(RESPONSE_TIMEOUT)
+        connection.close.assert_called_once()
+
+    @override_settings(NOVAERP_GEMINI_MODEL="gemini-3.5-flash-lite")
+    @patch("pos.gemini.http.client.HTTPSConnection")
+    def test_response_timeout_is_logged_without_payload_and_releases_connection(self, connect):
+        connection = connect.return_value
+        connection.getresponse.side_effect = TimeoutError
+        with self.assertLogs("pos.gemini", level="WARNING") as logs:
+            with self.assertRaises(ExtractionError) as failure:
+                request_gemini(b"%PDF-private-example", "application/pdf")
+        self.assertEqual(failure.exception.status, 504)
+        self.assertIn("response headers for gemini-3.5-flash-lite", logs.output[0])
+        self.assertNotIn("private-example", logs.output[0])
+        self.assertNotIn("mock-credential", logs.output[0])
         connection.close.assert_called_once()

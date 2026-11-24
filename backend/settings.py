@@ -10,7 +10,7 @@ NOVAERP_MFA_KEY = os.getenv("NOVAERP_MFA_KEY", "")
 NOVAERP_REQUIRE_ADMIN_MFA = not DEBUG
 NOVAERP_EDGE_SECRET = os.getenv("NOVAERP_EDGE_SECRET", "")
 GEMINI_API_KEY = os.getenv("GEMINI_API_KEY", "").strip()
-NOVAERP_GEMINI_MODEL = os.getenv("NOVAERP_GEMINI_MODEL", "gemini-3.5-flash").strip()
+NOVAERP_GEMINI_MODEL = os.getenv("NOVAERP_GEMINI_MODEL", "gemini-3.5-flash-lite").strip()
 SECRET_KEY = os.getenv("DJANGO_SECRET_KEY") or (
     "django-insecure-local-development-only" if DEBUG else ""
 )

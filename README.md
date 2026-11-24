@@ -132,8 +132,8 @@ o se vincula después con **Asociar factura**. Un mismo proveedor puede registra
 cada número una sola vez. El número queda visible en el listado y el detalle.
 
 Puedes configurar `GEMINI_API_KEY` en el entorno de Django al desplegar o al
-probar localmente. `NOVAERP_GEMINI_MODEL`
-permite elegir otro modelo compatible. Para pruebas del plan gratuito, usa
+probar localmente. El modelo predeterminado es `gemini-3.5-flash-lite`.
+`NOVAERP_GEMINI_MODEL` permite elegir otro modelo compatible. Para pruebas del plan gratuito, usa
 documentos ficticios o anonimizados y consulta las condiciones de tratamiento de
 datos de Google antes de usar documentos reales.
 
