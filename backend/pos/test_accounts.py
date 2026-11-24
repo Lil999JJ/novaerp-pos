@@ -1,10 +1,12 @@
+from datetime import timedelta
 from io import StringIO
 
 from django.contrib.auth.models import Group, User
 from django.core.management import call_command
 from django.test import Client, TestCase
+from django.utils import timezone
 
-from .models import Shift, UserSessionVersion
+from .models import PasswordRecovery, Shift, UserSessionVersion
 
 
 class AccountTests(TestCase):
@@ -122,3 +124,58 @@ class AccountTests(TestCase):
         self.assertEqual(runtime.get("/api/shift/").status_code, 401)
         self.assertEqual(runtime.post("/api/login/", credentials, content_type="application/json").status_code, 200)
         self.assertEqual(runtime.get("/api/shift/").json()["shift"]["id"], shift.pk)
+
+    def test_password_recovery_replaces_links_and_ends_existing_sessions(self):
+        issue_path = f"{self.path}{self.operator.pk}/recovery/"
+        redeem_path = f"/api/password/recovery/{self.operator.pk}/"
+        self.operator.set_password(self.password)
+        self.operator.save(update_fields=["password"])
+        previous = Client()
+        previous.force_login(self.operator)
+        self.client.force_login(self.operator)
+        self.assertEqual(self.client.post(issue_path, {}, content_type="application/json").status_code, 403)
+        self.client.force_login(self.admin)
+
+        def issue():
+            response = self.client.post(issue_path, {}, content_type="application/json")
+            self.assertEqual(response.status_code, 201)
+            self.assertEqual(response["Cache-Control"], "no-store")
+            return response.json()["fragment"].split("/")[-1]
+
+        recipient = Client(enforce_csrf_checks=True)
+        old_token = issue()
+        new_token = issue()
+        self.assertNotEqual(old_token, new_token)
+        self.assertNotEqual(PasswordRecovery.objects.get(user=self.operator).token_digest, new_token)
+        new_password = "Palmira.Nueva4169"
+
+        def redeem(token, password=new_password, csrf=""):
+            return recipient.post(redeem_path, {"token": token, "password": password},
+                                  content_type="application/json", HTTP_X_CSRFTOKEN=csrf)
+
+        self.assertEqual(redeem(new_token).status_code, 403)
+        csrf = recipient.get("/api/session/").json()["csrf"]
+        self.assertEqual(redeem(old_token, csrf=csrf).status_code, 400)
+        self.assertEqual(redeem(new_token, "12345678", csrf).status_code, 400)
+        self.assertEqual(redeem(new_token, csrf=csrf).status_code, 200)
+        self.assertEqual(redeem(new_token, csrf=csrf).status_code, 400)
+        self.assertFalse(PasswordRecovery.objects.filter(user=self.operator).exists())
+        self.assertEqual(previous.get("/api/shift/").status_code, 401)
+        self.operator.refresh_from_db()
+        self.assertTrue(self.operator.check_password(new_password))
+        self.assertFalse(self.operator.check_password(self.password))
+
+    def test_password_recovery_checks_expiry_and_account_status(self):
+        self.client.force_login(self.admin)
+        path = f"{self.path}{self.operator.pk}/recovery/"
+        token = self.client.post(path, {}, content_type="application/json").json()["fragment"].split("/")[-1]
+        reset = f"/api/password/recovery/{self.operator.pk}/"
+        payload = {"token": token, "password": self.password}
+        PasswordRecovery.objects.filter(user=self.operator).update(expires_at=timezone.now() - timedelta(seconds=1))
+        self.assertEqual(self.client.post(reset, payload, content_type="application/json").status_code, 400)
+        token = self.client.post(path, {}, content_type="application/json").json()["fragment"].split("/")[-1]
+        action = f"{self.path}{self.operator.pk}/access/"
+        self.assertEqual(self.client.post(action, {"action": "deactivate"}, content_type="application/json").status_code, 200)
+        self.assertEqual(self.client.post(path, {}, content_type="application/json").status_code, 404)
+        self.assertEqual(self.client.post(action, {"action": "activate"}, content_type="application/json").status_code, 200)
+        self.assertEqual(self.client.post(reset, {**payload, "token": token}, content_type="application/json").status_code, 400)

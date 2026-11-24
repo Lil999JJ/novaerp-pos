@@ -1,5 +1,9 @@
+import re
+from datetime import timedelta
+from secrets import token_urlsafe
 from uuid import uuid4
 
+from django.contrib.auth import logout
 from django.contrib.auth.models import Group, User
 from django.contrib.auth.password_validation import validate_password
 from django.core.exceptions import ValidationError
@@ -7,8 +11,10 @@ from django.core.paginator import InvalidPage, Paginator
 from django.db import IntegrityError, transaction
 from django.db.models import Prefetch, Q
 from django.http import JsonResponse
+from django.utils import timezone
+from django.utils.crypto import constant_time_compare, salted_hmac
 
-from .models import UserSessionVersion
+from .models import PasswordRecovery, UserSessionVersion
 from .roles import ROLE_PERMISSIONS
 from .views import body, endpoint, error, string, string_password
 
@@ -118,7 +124,60 @@ def change_access(request, user_id):
         new_status = user.is_active if action == "revoke" else action == "activate"
         if action == "revoke" or user.is_active != new_status:
             UserSessionVersion.objects.update_or_create(user=user, defaults={"version": uuid4()})
+            PasswordRecovery.objects.filter(user=user).delete()
         if user.is_active != new_status:
             user.is_active = new_status
             user.save(update_fields=["is_active"])
     return JsonResponse({"active": user.is_active})
+
+
+def recovery_digest(user, token):
+    return salted_hmac("novaerp.password-recovery", f"{user.password}:{token}", algorithm="sha256").hexdigest()
+
+
+@endpoint("POST")
+def issue_recovery(request, user_id):
+    if not request.user.is_superuser:
+        return error("Solo la administración puede generar enlaces de recuperación.", 403)
+    token = token_urlsafe(32)
+    with transaction.atomic():
+        user = operational_users().select_for_update().filter(pk=user_id, is_active=True).first()
+        if user is None:
+            return error("No encontramos una cuenta operativa activa.", 404)
+        expiry = timezone.now() + timedelta(minutes=30)
+        PasswordRecovery.objects.update_or_create(user=user, defaults={
+            "token_digest": recovery_digest(user, token), "expires_at": expiry,
+        })
+    return JsonResponse({"fragment": f"recuperar/{user.pk}/{token}", "expires_at": expiry}, status=201)
+
+
+@endpoint("POST", public=True)
+def redeem_recovery(request, user_id):
+    data = body(request)
+    token = data.get("token")
+    invalid_link = "Este enlace venció, ya se usó o fue reemplazado. Solicita otro a Administración."
+    if not isinstance(token, str) or not re.fullmatch(r"[A-Za-z0-9_-]{43}", token):
+        return error(invalid_link)
+    password = string_password(data.get("password"))
+
+    candidate = PasswordRecovery.objects.select_related("user").filter(
+        user_id=user_id, expires_at__gt=timezone.now(), user__is_active=True,
+    ).first()
+    if not candidate or not constant_time_compare(candidate.token_digest, recovery_digest(candidate.user, token)):
+        return error(invalid_link)
+
+    with transaction.atomic():
+        user = operational_users().select_for_update().filter(pk=user_id, is_active=True).first()
+        recovery = PasswordRecovery.objects.filter(user_id=user_id, expires_at__gt=timezone.now()).first() if user else None
+        if not recovery or not constant_time_compare(recovery.token_digest, recovery_digest(user, token)):
+            return error(invalid_link)
+        try:
+            validate_password(password, user)
+        except ValidationError as exc:
+            return error(" ".join(exc.messages))
+        user.set_password(password)
+        user.save(update_fields=["password"])
+        recovery.delete()
+    if request.user.pk == user.pk:
+        logout(request)
+    return JsonResponse({"ok": True})

@@ -15,6 +15,7 @@ import { SalesHistory } from './SalesHistory'
 import { InventoryReport } from './InventoryReport'
 import { ProductImport } from './ProductImport'
 import { UserManagement } from './UserManagement'
+import { PasswordRecoveryForm, type RecoveryLink } from './PasswordRecovery'
 import { ShiftClosingDocument, ShiftClosingsPage, type Shift } from './ShiftClosings'
 import { cashDirections, methods } from './payments'
 import './App.css'
@@ -60,8 +61,14 @@ const loadProducts = (user?: User | null) => request<{ products: Product[] }>(
   user?.change_products || user?.view_movements ? 'products/?include_inactive=1' : 'products/',
 )
 
+function readRecoveryLink(): RecoveryLink | undefined {
+  const match = /^#recuperar\/([1-9]\d{0,18})\/([A-Za-z0-9_-]{43})$/.exec(window.location.hash)
+  return match ? { userId: match[1], token: match[2] } : undefined
+}
+
 function App() {
   const [session, setSession] = useState<Session>()
+  const [recovery, setRecovery] = useState(readRecoveryLink)
   const [page, setPage] = useState<Page>('Caja')
   const [products, setProducts] = useState<Product[]>([])
   const [catalogState, setCatalogState] = useState<'loading' | 'ready' | 'failed'>('loading')
@@ -94,6 +101,19 @@ function App() {
   const user = session?.user
   const csrf = session?.csrf
   const canScan = page === 'Caja' && Boolean(shift) && !busy && !attemptFailed && !checkoutQuote
+
+  useEffect(() => {
+    function consumeLink() {
+      const link = readRecoveryLink()
+      if (link) {
+        window.history.replaceState(null, '', window.location.pathname + window.location.search)
+        setRecovery(link)
+      }
+    }
+    consumeLink()
+    window.addEventListener('hashchange', consumeLink)
+    return () => window.removeEventListener('hashchange', consumeLink)
+  }, [])
 
   useEffect(() => {
     if (page !== 'Caja' || !user) return
@@ -371,6 +391,9 @@ function App() {
     setPayments([{ method: 'cash', amount: '', reference: '' }])
   }
 
+  if (recovery) return <PasswordRecoveryForm key={recovery.token} recovery={recovery} csrf={csrf} sessionError={error}
+    onReturn={() => window.location.reload()} />
+
   if (!user) return (
     <main className="login">
       <div className="login-brand"><span className="brand-mark">N</span> NovaERP</div>
@@ -381,6 +404,7 @@ function App() {
         <label>Contraseña<input name="password" type="password" autoComplete="current-password" required /></label>
         {error && <p className="alert" role="alert">{error}</p>}
         <button className="primary" disabled={busy || !session}>Entrar</button>
+        <p>Si olvidaste tu contraseña, solicita un enlace a Administración.</p>
         {!session && error && <button type="button" onClick={() => window.location.reload()}>Recargar</button>}
       </form>
     </main>

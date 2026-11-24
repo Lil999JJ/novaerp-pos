@@ -8,6 +8,12 @@ class UserSessionVersion(models.Model):
     version = models.UUIDField(editable=False)
 
 
+class PasswordRecovery(models.Model):
+    user = models.OneToOneField(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, primary_key=True)
+    token_digest = models.CharField(max_length=64, editable=False)
+    expires_at = models.DateTimeField()
+
+
 class Product(models.Model):
     sku = models.CharField(max_length=48, unique=True)
     name = models.CharField(max_length=140)

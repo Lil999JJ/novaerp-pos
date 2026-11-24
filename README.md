@@ -87,6 +87,11 @@ fuera de esta pantalla.
 reactivar una cuenta, el usuario debe volver a entrar. Si había un turno abierto,
 el turno y sus movimientos quedan guardados.
 
+Para recuperar una contraseña, Administración verifica la identidad y usa
+**Recuperar contraseña** en la cuenta activa. El enlace dura 30 minutos y se
+entrega directamente a la persona. Generar otro enlace invalida el anterior.
+Al guardarse la nueva contraseña, se cierran las sesiones previas de esa cuenta.
+
 ## Despliegue
 
 La arquitectura prevista usa Cloudflare Pages para React, Render para Django

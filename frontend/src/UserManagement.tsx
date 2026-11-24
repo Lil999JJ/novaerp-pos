@@ -4,12 +4,14 @@ import { api, message } from './api'
 const path = 'admin/users/'
 type Account = { id: number; username: string; name: string; active: boolean; roles: string[] }
 type Directory = { users: Account[]; roles: string[]; has_next: boolean }
-type AccessAction = 'activate' | 'deactivate' | 'revoke'
+type AccessAction = 'activate' | 'deactivate' | 'revoke' | 'recovery'
 const accessLabels = {
   activate: ['Reactivar cuenta', 'La cuenta podrá iniciar sesión de nuevo.', 'Cuenta reactivada.'],
   deactivate: ['Desactivar cuenta', 'Se cerrarán sus sesiones y se bloqueará el acceso. Si hay un turno abierto, quedará pendiente.', 'Cuenta desactivada.'],
   revoke: ['Cerrar sesiones', 'La cuenta tendrá que iniciar sesión de nuevo en todos sus dispositivos.', 'Sesiones cerradas.'],
+  recovery: ['Generar enlace', 'Verifica la identidad de la persona y entrégale el enlace directamente. Vence en 30 minutos.', 'Enlace generado.'],
 }
+const localTime = new Intl.DateTimeFormat('es-DO', { timeStyle: 'short', timeZone: 'America/Santo_Domingo' })
 
 export function UserManagement({ csrf }: { csrf: string }) {
   const [directory, setDirectory] = useState<Directory>()
@@ -17,6 +19,7 @@ export function UserManagement({ csrf }: { csrf: string }) {
   const [search, setSearch] = useState('')
   const [editor, setEditor] = useState<Account | 'new'>()
   const [access, setAccess] = useState<{ account: Account; action: AccessAction }>()
+  const [recovery, setRecovery] = useState<{ url: string; expiresAt: string }>()
   const [loading, setLoading] = useState(true)
   const [saving, setSaving] = useState(false)
   const [listError, setListError] = useState('')
@@ -24,7 +27,7 @@ export function UserManagement({ csrf }: { csrf: string }) {
   const [notice, setNotice] = useState('')
   const editorHeading = useRef<HTMLHeadingElement>(null)
 
-  useEffect(() => { if (editor || access) editorHeading.current?.focus() }, [editor, access])
+  useEffect(() => { if (editor || access || recovery) editorHeading.current?.focus() }, [editor, access, recovery])
 
   useEffect(() => {
     let current = true
@@ -48,6 +51,7 @@ export function UserManagement({ csrf }: { csrf: string }) {
     setNotice('')
     setEditor(next)
     setAccess(undefined)
+    setRecovery(undefined)
   }
 
   function confirmAccess(account: Account, action: AccessAction) {
@@ -60,10 +64,17 @@ export function UserManagement({ csrf }: { csrf: string }) {
     setSaving(true)
     setFormError('')
     try {
-      await api(path + access.account.id + '/access/', csrf, { action: access.action })
+      if (access.action === 'recovery') {
+        const data = await api<{ fragment: string; expires_at: string }>(path + access.account.id + '/recovery/', csrf, {})
+        const url = new URL(window.location.pathname, window.location.origin)
+        url.hash = data.fragment
+        setRecovery({ url: url.toString(), expiresAt: data.expires_at })
+      } else {
+        await api(path + access.account.id + '/access/', csrf, { action: access.action })
+        load({ ...request })
+      }
       setNotice(accessLabels[access.action][2])
       setAccess(undefined)
-      load({ ...request })
     } catch (failure) { setFormError(message(failure)) }
     finally { setSaving(false) }
   }
@@ -102,6 +113,18 @@ export function UserManagement({ csrf }: { csrf: string }) {
 
   return <>
     {notice && <p className="notice" role="status">{notice}</p>}
+    {recovery && <section className="panel product-form">
+      <h2 ref={editorHeading} tabIndex={-1}>Enlace de recuperación</h2>
+      <p>Vence a las {localTime.format(new Date(recovery.expiresAt))}, hora de Santo Domingo.</p>
+      <label>Enlace<input value={recovery.url} readOnly onFocus={(event) => event.target.select()} /></label>
+      <div className="document-actions">
+        {navigator.clipboard && <button type="button" onClick={() => {
+          void navigator.clipboard.writeText(recovery.url).then(() => setNotice('Enlace copiado.'))
+            .catch(() => setNotice('Selecciona el enlace para copiarlo.'))
+        }}>Copiar enlace</button>}
+        <button type="button" onClick={() => openEditor()}>Cerrar</button>
+      </div>
+    </section>}
     {access && <section className="panel product-form">
       <h2 ref={editorHeading} tabIndex={-1}>{accessLabels[access.action][0]} de {access.account.username}</h2>
       <p>{accessLabels[access.action][1]}</p>
@@ -164,6 +187,8 @@ export function UserManagement({ csrf }: { csrf: string }) {
                   onClick={() => openEditor(account)}>Editar roles</button>
                 {account.active && <button type="button" disabled={saving} aria-label={'Cerrar sesiones de ' + account.username}
                   onClick={() => confirmAccess(account, 'revoke')}>Cerrar sesiones</button>}
+                {account.active && <button type="button" disabled={saving} aria-label={'Recuperar contraseña de ' + account.username}
+                  onClick={() => confirmAccess(account, 'recovery')}>Recuperar contraseña</button>}
                 <button type="button" disabled={saving} aria-label={(account.active ? 'Desactivar ' : 'Reactivar ') + account.username}
                   onClick={() => confirmAccess(account, account.active ? 'deactivate' : 'activate')}>
                   {account.active ? 'Desactivar' : 'Reactivar'}
