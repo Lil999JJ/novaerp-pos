@@ -113,6 +113,18 @@ y ajustes aprobados de existencias. Los filtros usan la hora de Santo Domingo.
 El registro comienza después de aplicar la migración. Ejecuta `setup_roles`
 para actualizar el permiso del grupo Auditoría en una base existente.
 
+## Borradores de compra con IA
+
+En **Compras → Borrador con IA** se puede analizar una factura PDF, JPG o PNG de
+hasta 5 MB y pasar los campos leídos al formulario de una nueva orden. El usuario
+revisa proveedor, productos, cantidades y costos antes de guardar. Django envía el
+documento a Google Gemini cuando el usuario pulsa **Analizar con Gemini**.
+
+Configura `GEMINI_API_KEY` solo en el entorno de Django. `NOVAERP_GEMINI_MODEL`
+permite elegir otro modelo compatible. Para pruebas del plan gratuito, usa
+documentos ficticios o anonimizados y consulta las condiciones de tratamiento de
+datos de Google antes de usar documentos reales.
+
 ## Despliegue
 
 La arquitectura prevista usa Cloudflare Pages para React, Render para Django

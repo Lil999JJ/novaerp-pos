@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { api, ApiError, message } from './api'
 import { CustomerPicker, type Customer } from './Commerce'
 import { StockCounts, type StockSnapshot } from './StockCounts'
+import { InvoiceDraftPanel, type InvoiceDraft, type InvoiceLine } from './InvoiceDraft'
 
 const money = new Intl.NumberFormat('es-DO', { style: 'currency', currency: 'DOP' })
 const dateTime = new Intl.DateTimeFormat('es-DO', {
@@ -10,7 +11,7 @@ const dateTime = new Intl.DateTimeFormat('es-DO', {
 const states = { open: 'Pendiente', partial: 'Parcial', received: 'Recibida' }
 const kinds = { opening: 'Saldo inicial', sale: 'Venta', receipt: 'Recepción de compra', adjustment: 'Ajuste por conteo', return: 'Devolución' }
 
-type ProductOption = { id: number; name: string; sku: string }
+type ProductOption = { id: number; name: string; sku: string; barcode?: string | null }
 type OrderSummary = {
   id: number; supplier_name: string; created_at: string; status: keyof typeof states; total: string
 }
@@ -45,6 +46,8 @@ export function PurchasesPage({ csrf, products, canCreate, canReceive, onStockCh
   const [orders, setOrders] = useState<OrderSummary[]>()
   const [order, setOrder] = useState<PurchaseOrder>()
   const [form, setForm] = useState(false)
+  const [showDraft, setShowDraft] = useState(false)
+  const [draftLines, setDraftLines] = useState<Record<number, InvoiceLine>>({})
   const [supplier, setSupplier] = useState<Customer | null>(null)
   const [rows, setRows] = useState([0])
   const [busy, setBusy] = useState(false)
@@ -76,6 +79,18 @@ export function PurchasesPage({ csrf, products, canCreate, canReceive, onStockCh
       setReceiving(false)
       setUncertainReceipt(undefined)
     })
+  }
+
+  function useDraft(draft: InvoiceDraft) {
+    const lines = draft.lines.map((line) => [nextRow.current++, {
+      ...line, unit_cost: draft.currency === 'DOP' ? line.unit_cost : '',
+    }] as const)
+    setDraftLines(Object.fromEntries(lines))
+    setRows(lines.map(([id]) => id))
+    setSupplier(draft.supplier ? { ...draft.supplier, email: '', phone: '' } : null)
+    setOrder(undefined)
+    setShowDraft(false)
+    setForm(true)
   }
 
   function createOrder(event: FormEvent<HTMLFormElement>) {
@@ -134,18 +149,24 @@ export function PurchasesPage({ csrf, products, canCreate, canReceive, onStockCh
     <>
       {error && <p className="alert" role="alert">{error}</p>}
       {notice && <p className="notice" role="status">{notice}</p>}
+      {showDraft && <InvoiceDraftPanel csrf={csrf} onUse={useDraft} onClose={() => setShowDraft(false)} />}
       {form && <form className="panel" onSubmit={createOrder}>
         <h2>Nueva orden de compra</h2>
         <div className="purchase-supplier"><CustomerPicker directory="suppliers" customer={supplier} onSelect={setSupplier} /></div>
-        {rows.map((row) => <div className="purchase-line-form" key={row}>
-          <label>Producto<select name={'product-' + row} defaultValue="" required>
+        {rows.map((row) => {
+          const suggested = draftLines[row]
+          const matches = suggested?.code ? products.filter((value) => value.sku === suggested.code || value.barcode === suggested.code) : []
+          return <div className="purchase-line-form" key={row}>
+          <label>Producto{suggested?.description && <small>En factura {suggested.description}</small>}
+            <select name={'product-' + row} defaultValue={matches.length === 1 ? matches[0].id : ''} required>
             <option value="" disabled>Selecciona un producto</option>
             {products.map((value) => <option key={value.id} value={value.id}>{value.name} · {value.sku}</option>)}
           </select></label>
-          <label>Cantidad<input type="number" name={'quantity-' + row} min="1" max="10000" defaultValue="1" required /></label>
-          <label>Costo unitario<input type="number" name={'cost-' + row} min="0.01" step="0.01" required /></label>
+          <label>Cantidad<input type="number" name={'quantity-' + row} min="1" max="10000"
+            defaultValue={suggested ? suggested.quantity ?? '' : 1} required /></label>
+          <label>Costo unitario<input type="number" name={'cost-' + row} min="0.01" step="0.01" defaultValue={suggested?.unit_cost} required /></label>
           {rows.length > 1 && <button type="button" disabled={busy} onClick={() => setRows((old) => old.filter((id) => id !== row))}>Quitar línea</button>}
-        </div>)}
+        </div>})}
         <div className="document-actions">
           <button type="button" disabled={busy || rows.length >= 100} onClick={() => {
             const row = nextRow.current++
@@ -158,9 +179,14 @@ export function PurchasesPage({ csrf, products, canCreate, canReceive, onStockCh
       <section className="panel">
         <div className="section-actions">
           <h2>Órdenes recientes</h2>
-          {canCreate && !form && <button className="primary" disabled={busy || receiving} onClick={() => {
-            setOrder(undefined); setSupplier(null); setRows([0]); setForm(true); setError(''); setNotice('')
-          }}>Nueva orden</button>}
+          {canCreate && !form && !showDraft && <div className="document-actions">
+            <button type="button" disabled={busy || receiving} onClick={() => { setOrder(undefined); setShowDraft(true) }}>
+              Borrador con IA
+            </button>
+            <button className="primary" disabled={busy || receiving} onClick={() => {
+              setOrder(undefined); setSupplier(null); setRows([0]); setDraftLines({}); setForm(true); setError(''); setNotice('')
+            }}>Nueva orden</button>
+          </div>}
         </div>
         {orders?.length ? <div className="table-wrap"><table>
           <thead><tr><th>Orden</th><th>Proveedor</th><th>Fecha</th><th>Estado</th><th className="number">Costo</th><th aria-label="Acciones" /></tr></thead>
