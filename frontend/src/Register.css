@@ -266,6 +266,7 @@ a.button-link { color: #203f4d; border-color: #b9cad1; }
   --register-error: #432b29;
   --register-error-text: #ffd3cd;
 }
+.shell[data-theme-changing] :is(button, a.button-link, input, select) { transition: none; }
 .shell .sidebar { color: var(--app-ink); background: var(--register-surface); padding: 10px clamp(16px, 3vw, 45px); border-bottom: 1px solid var(--app-line); }
 .shell .sidebar-head { width: 100%; max-width: 1410px; margin-inline: auto; }
 .shell .sidebar .brand { padding: 0; font-size: 1rem; white-space: nowrap; }

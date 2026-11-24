@@ -1,4 +1,5 @@
 import { useToast } from './toast-context'
+import { ChevronRight, Printer } from 'lucide-react'
 import { FloatingFilters } from './FloatingForm'
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { api, message } from './api'
@@ -33,34 +34,47 @@ export function ShiftClosingDocument({ closing, cashier, onClose }: {
   const { notify } = useToast()
   const heading = useRef<HTMLHeadingElement>(null)
   const fromHistory = Boolean(onClose)
+  const difference = closing.difference === null ? null : Number(closing.difference)
+  const cashStatus = difference === null ? 'Sin conteo' : difference < 0 ? 'Faltante' : difference > 0 ? 'Sobrante' : 'Caja cuadrada'
   useEffect(() => { if (fromHistory) heading.current?.focus() }, [closing.id, fromHistory])
 
   return (
-    <section className="panel shift-report" aria-labelledby="closing-title">
+    <section className="panel shift-report shift-closing-document" aria-labelledby="closing-title">
       <header className="closing-heading">
         <div>
           <h2 id="closing-title" ref={heading} tabIndex={onClose ? -1 : undefined}>Cierre de turno #{closing.id}</h2>
           {cashier && <p>Cajero: {cashier}</p>}
-          <p>Apertura {time(closing.opened_at)} · Cierre {time(closing.closed_at)}</p>
+          <p>Apertura {time(closing.opened_at)}</p>
+          <p>Cierre {time(closing.closed_at)}</p>
         </div>
-        <div className="document-actions print-action">
-          <button type="button" onClick={() => { notify('Impresión solicitada.', 'info', 'print'); window.print() }}>Imprimir cierre</button>
+        <div className="document-actions print-action report-actions">
           {onClose && <button type="button" onClick={onClose}>Volver al historial</button>}
+          <button type="button" onClick={() => { notify('Impresión solicitada.', 'info', 'print'); window.print() }}>
+            <Printer size={16} aria-hidden="true" /> Imprimir cierre
+          </button>
         </div>
       </header>
-      <dl className="closing-totals">
-        <div><dt>Ventas registradas</dt><dd>{closing.sale_count} · {amount(closing.sales_total)}</dd></div>
-        <div><dt>Reembolsos del turno</dt><dd>{amount(closing.refunded_total)}</dd></div>
-        <div><dt>Reembolsos en efectivo</dt><dd>{amount(closing.refunded_cash)}</dd></div>
-        <div><dt>Anulado sin reembolso</dt><dd>{amount(closing.voided_total)}</dd></div>
-        <div><dt>Fondo inicial</dt><dd>{amount(closing.opening_cash)}</dd></div>
-        <div><dt>Entradas de efectivo</dt><dd>{amount(closing.cash_in)}</dd></div>
-        <div><dt>Cobros de crédito en efectivo</dt><dd>{amount(closing.cash_collections)}</dd></div>
-        <div><dt>Salidas de efectivo</dt><dd>{amount(closing.cash_out)}</dd></div>
+      <dl className="closing-totals report-lead">
+        <div className="report-figure" data-variance={difference === null ? 'unknown' : difference === 0 ? 'balanced' : 'different'}>
+          <dt>Diferencia de caja</dt><dd>{amount(closing.difference)}</dd><dd className="cash-variance-label">{cashStatus}</dd>
+        </div>
         <div><dt>Efectivo esperado</dt><dd>{amount(closing.expected_cash)}</dd></div>
         <div><dt>Efectivo contado</dt><dd>{amount(closing.counted_cash)}</dd></div>
-        <div><dt>Diferencia de caja</dt><dd>{amount(closing.difference)}</dd></div>
       </dl>
+      <div className="report-breakdown">
+        <div><h3>Efectivo del turno</h3><dl className="closing-totals">
+          <div><dt>Fondo inicial</dt><dd>{amount(closing.opening_cash)}</dd></div>
+          <div><dt>Entradas de efectivo</dt><dd>{amount(closing.cash_in)}</dd></div>
+          <div><dt>Cobros de crédito en efectivo</dt><dd>{amount(closing.cash_collections)}</dd></div>
+          <div><dt>Salidas de efectivo</dt><dd>{amount(closing.cash_out)}</dd></div>
+          <div><dt>Reembolsos en efectivo</dt><dd>{amount(closing.refunded_cash)}</dd></div>
+        </dl></div>
+        <div><h3>Ventas y devoluciones</h3><dl className="closing-totals">
+          <div><dt>Ventas registradas</dt><dd>{closing.sale_count} · {amount(closing.sales_total)}</dd></div>
+          <div><dt>Reembolsos del turno</dt><dd>{amount(closing.refunded_total)}</dd></div>
+          <div><dt>Anulado sin reembolso</dt><dd>{amount(closing.voided_total)}</dd></div>
+        </dl></div>
+      </div>
       <div className="table-wrap"><table>
         <caption>Totales por medio de pago</caption>
         <thead><tr><th>Método</th><th className="number">Confirmado</th><th className="number">Pendiente</th>
@@ -95,6 +109,7 @@ export function ShiftClosingsPage() {
   const [selection, setSelection] = useState<number | null>(null)
   const [closing, setClosing] = useState<Closing>()
   const [detailError, setDetailError] = useState('')
+  const returnFocus = useRef<number | null>(null)
 
   useEffect(() => {
     let current = true
@@ -114,6 +129,12 @@ export function ShiftClosingsPage() {
     return () => { current = false }
   }, [selection])
 
+  useEffect(() => {
+    if (selection !== null || returnFocus.current === null) return
+    document.getElementById('shift-close-' + returnFocus.current)?.focus()
+    returnFocus.current = null
+  }, [selection])
+
   function load(next: typeof query) {
     setHistory(undefined)
     setError('')
@@ -126,6 +147,7 @@ export function ShiftClosingsPage() {
   }
 
   function goBack() {
+    returnFocus.current = selection
     setSelection(null)
     setClosing(undefined)
     setDetailError('')
@@ -139,31 +161,39 @@ export function ShiftClosingsPage() {
 
   return (
     <>
-      <FloatingFilters>
-        <form className="panel finance-filters" onSubmit={search}>
-          <label>Usuario del cajero<input type="search" maxLength={150} value={filters.cashier}
-            onChange={(event) => setFilters({ ...filters, cashier: event.target.value })} /></label>
-          <label>Desde<input type="date" value={filters.start} max={filters.end || undefined}
-            onChange={(event) => setFilters({ ...filters, start: event.target.value })} /></label>
-          <label>Hasta<input type="date" value={filters.end} min={filters.start || undefined}
-            onChange={(event) => setFilters({ ...filters, end: event.target.value })} /></label>
-          <button className="primary">Buscar</button>
-          <button type="button" onClick={() => { setFilters(emptyFilters); load({ ...emptyFilters, page: 1 }) }}>Limpiar</button>
-        </form>
-      </FloatingFilters>
-      <section className="panel" aria-busy={!history && !error}>
-        <h2>Historial de cierres</h2>
+      <section className="panel workbench-list" aria-busy={!history && !error}>
+        <header className="section-actions report-actions">
+          <h2>Historial de cierres</h2>
+          <FloatingFilters>
+            <form className="finance-filters" onSubmit={search}>
+              <label>Usuario del cajero<input type="search" maxLength={150} value={filters.cashier}
+                onChange={(event) => setFilters({ ...filters, cashier: event.target.value })} /></label>
+              <label>Desde<input type="date" value={filters.start} max={filters.end || undefined}
+                onChange={(event) => setFilters({ ...filters, start: event.target.value })} /></label>
+              <label>Hasta<input type="date" value={filters.end} min={filters.start || undefined}
+                onChange={(event) => setFilters({ ...filters, end: event.target.value })} /></label>
+              <button className="primary">Buscar</button>
+            </form>
+          </FloatingFilters>
+        </header>
+        {(query.cashier || query.start || query.end) && <div className="document-actions reconciliation-query">
+          <p>{[query.cashier && 'Cajero ' + query.cashier, query.start && 'Desde ' + query.start,
+            query.end && 'Hasta ' + query.end].filter(Boolean).join(' · ')}</p>
+          <button type="button" onClick={() => { setFilters(emptyFilters); load({ ...emptyFilters, page: 1 }) }}>Limpiar filtros</button>
+        </div>}
         {error ? <><p className="alert" role="alert">{error}</p>
           <button type="button" onClick={() => load({ ...query })}>Reintentar</button></>
           : !history ? <p className="empty" role="status">Cargando cierres…</p>
           : history.shifts.length ? <div className="table-wrap"><table>
-            <thead><tr><th>Turno</th><th>Fecha de cierre</th><th>Cajero</th>
-              <th className="number">Efectivo contado</th><th aria-label="Acciones" /></tr></thead>
+            <thead><tr><th scope="col">Turno y cajero</th><th scope="col">Fecha de cierre</th>
+              <th scope="col" className="number">Efectivo contado</th><th scope="col" aria-label="Acciones" /></tr></thead>
             <tbody>{history.shifts.map((shift) => <tr key={shift.id}>
-              <td>#{shift.id}</td><td>{time(shift.closed_at)}</td><td>{shift.cashier_username}</td>
-              <td className="number">{amount(shift.counted_cash)}</td>
-              <td><button type="button" aria-label={'Ver cierre de turno ' + shift.id}
-                onClick={() => setSelection(shift.id)}>Ver cierre</button></td>
+              <th scope="row">Turno #{shift.id}<small>{shift.cashier_username}</small></th><td>{time(shift.closed_at)}</td>
+              <td className="number workbench-amount">{amount(shift.counted_cash)}</td>
+              <td className="workbench-row-action"><button type="button" id={'shift-close-' + shift.id}
+                aria-label={'Ver cierre de turno ' + shift.id} onClick={() => setSelection(shift.id)}>
+                <ChevronRight size={17} aria-hidden="true" />
+              </button></td>
             </tr>)}</tbody>
           </table></div> : <p className="empty">No hay cierres para los filtros seleccionados.</p>}
         {(query.page > 1 || history?.has_next) && <nav className="document-actions" aria-label="Páginas de cierres">

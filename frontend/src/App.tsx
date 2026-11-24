@@ -97,6 +97,7 @@ function App() {
   const [recovery, setRecovery] = useState(readRecoveryLink)
   const [page, setPage] = useState<Page>('Caja')
   const [registerTheme, setRegisterTheme] = useState(readRegisterTheme)
+  const [changingTheme, setChangingTheme] = useState(false)
   const [glideTender, setGlideTender] = useState(false)
   const [products, setProducts] = useState<Product[]>([])
   const [catalogState, setCatalogState] = useState<'loading' | 'ready' | 'failed'>('loading')
@@ -136,6 +137,14 @@ function App() {
   const csrf = session?.csrf
   const canScan = page === 'Caja' && Boolean(shift) && !busy && !attemptFailed && !checkoutQuote
   const inventoryPage = page === 'Inventario' || page === 'Reporte de inventario'
+
+  useEffect(() => {
+    if (!changingTheme) return
+    let frame = window.requestAnimationFrame(() => {
+      frame = window.requestAnimationFrame(() => setChangingTheme(false))
+    })
+    return () => window.cancelAnimationFrame(frame)
+  }, [changingTheme, registerTheme])
 
   useEffect(() => {
     function consumeLink() {
@@ -223,6 +232,7 @@ function App() {
 
   function changeRegisterTheme(theme: RegisterTheme) {
     if (theme === registerTheme) return
+    setChangingTheme(true)
     setRegisterTheme(theme)
     notify(theme === 'light' ? 'Modo claro activado.' : 'Modo oscuro activado.', 'info', 'theme')
     try {
@@ -572,7 +582,7 @@ function App() {
   </>
 
   return (
-    <div className="shell" data-theme={registerTheme}>
+    <div className="shell" data-theme={registerTheme} data-theme-changing={changingTheme ? '' : undefined}>
       <aside className="sidebar">
         <div className="sidebar-head">
           <button className="app-menu-trigger" type="button"

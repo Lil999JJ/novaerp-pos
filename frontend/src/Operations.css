@@ -96,10 +96,66 @@
 .aging-track span { display: block; height: 100%; background: var(--app-accent); }
 .aging-buckets [data-due="true"] .aging-track span { background: var(--register-warning-text); }
 
+.reconciliation-list > header .floating-filters,
+.report-actions .floating-filters { margin: 0; }
+.reconciliation-toolbar { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 10px; margin-bottom: 12px; }
+.reconciliation-toolbar .workbench-filters { margin: 0; }
+.reconciliation-total { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; font-size: .85rem; }
+.reconciliation-total strong { color: var(--app-ink); font-size: 1rem; font-variant-numeric: tabular-nums; }
+.reconciliation-query { align-items: center; margin-bottom: 12px; }
+.reconciliation-query p { overflow-wrap: anywhere; }
+.finance-method { display: inline-flex; align-items: center; gap: 6px; }
+.finance-method svg { flex: none; color: var(--app-accent); }
+
+.report-actions :is(button, a):has(svg) { display: inline-flex; align-items: center; gap: 6px; }
+.report-lead {
+  grid-template-columns: repeat(auto-fit, minmax(min(145px, 100%), 1fr));
+  align-items: center;
+  padding: 12px;
+  margin: 16px 0;
+  border-radius: 9px;
+  background: var(--app-ground);
+}
+.report-lead > div { min-width: 0; padding: 8px 10px; overflow-wrap: anywhere; }
+.report-lead dd { font-size: 1.1rem; }
+.report-lead .report-figure { border-radius: 7px; background: var(--app-accent-wash); color: var(--app-accent-strong); }
+.report-figure dd { font-size: clamp(1.2rem, 2.5vw, 1.65rem); }
+.report-figure[data-variance="balanced"] { background: var(--register-success); color: var(--register-success-text); }
+.report-figure[data-variance="different"] { background: var(--register-warning); color: var(--register-warning-text); }
+.report-figure .cash-variance-label { font-size: .8rem; }
+.report-breakdown { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(250px, 100%), 1fr)); gap: 12px 24px; margin: 18px 0; }
+.report-breakdown > div { min-width: 0; border-top: 1px solid var(--app-line); padding-top: 12px; }
+.report-breakdown h3 { margin: 0; font-size: .95rem; }
+.report-breakdown dl { margin-bottom: 0; }
+.report-breakdown dd { overflow-wrap: anywhere; }
+.sales-report caption { padding-block: 8px; text-align: left; font-weight: 650; }
+.sales-report thead, .shift-closing-document thead { background: var(--app-ground); }
+
+.sales-trend { margin: 18px 0 0; }
+.sales-trend figcaption { display: flex; flex-wrap: wrap; gap: 4px 12px; align-items: baseline; }
+.sales-trend figcaption span { color: var(--app-muted); font-size: .85rem; }
+.sales-trend ol { margin: 8px 0 0; padding: 0; list-style: none; }
+.sales-trend li { display: grid; grid-template-columns: minmax(108px, auto) minmax(20px, 1fr) auto; align-items: center; gap: 10px; padding: 6px 0; }
+.sales-trend time { color: var(--app-muted); font-size: .85rem; }
+.sales-trend li strong { text-align: end; font-size: .875rem; font-variant-numeric: tabular-nums; }
+.sales-trend-track { position: relative; display: block; height: 8px; border-radius: 4px; background: var(--register-track); }
+.sales-trend-track span { position: absolute; inset-block: 0; }
+.sales-trend-zero { z-index: 1; width: 1px; background: var(--app-control-line); }
+.sales-trend-bar { border-radius: 4px; background: var(--app-accent); }
+.sales-trend-bar[data-negative="true"] { background: var(--register-warning-text); }
+
 @media (max-width: 540px) {
   .workbench-list :is(th, td) { padding-inline: 4px; }
   .workbench-list th[scope="row"] { font-size: .875rem; }
   .workbench-list .number { white-space: normal; }
   .workbench-list .workbench-row-action { width: 44px; }
   .workbench-row-action button { width: 36px; min-height: 44px; }
+  .sales-trend li { grid-template-columns: minmax(86px, auto) minmax(16px, 1fr) auto; gap: 6px; }
+}
+
+@media print {
+  .sales-trend { display: none; }
+  .report-lead, .report-lead .report-figure { background: transparent; color: #000; }
+  .report-lead { padding: 0; }
+  .report-lead > div { padding-inline: 0; }
 }
