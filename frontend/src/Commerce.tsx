@@ -1,3 +1,4 @@
+import { useToast } from './toast-context'
 import { FloatingForm } from './FloatingForm'
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { api, message } from './api'
@@ -91,7 +92,7 @@ export function CustomersPage({ csrf, canAdd, canEdit, directory = 'customers' }
   const [editor, setEditor] = useState<Customer | 'new' | null>(null)
   const [busy, setBusy] = useState(false)
   const [formError, setFormError] = useState('')
-  const [notice, setNotice] = useState('')
+  const { notify } = useToast()
   const [assisting, setAssisting] = useState(false)
   const [suggested, setSuggested] = useState<ContactFields>()
   const [existing, setExisting] = useState<Customer>()
@@ -106,7 +107,6 @@ export function CustomersPage({ csrf, canAdd, canEdit, directory = 'customers' }
     setSuggested(undefined)
     setExisting(undefined)
     setFormError('')
-    setNotice('')
   }
 
   function save(event: FormEvent<HTMLFormElement>) {
@@ -118,10 +118,14 @@ export function CustomersPage({ csrf, canAdd, canEdit, directory = 'customers' }
     void api(editing ? directory + '/' + editing.id + '/' : directory + '/', csrf, data)
       .then(() => {
         setEditor(null)
-        setNotice(label + (editing ? ' actualizado.' : ' registrado.'))
+        notify(label + (editing ? ' actualizado.' : ' registrado.'))
         setRevision((version) => version + 1)
       })
-      .catch((failure) => setFormError(message(failure)))
+      .catch((failure) => {
+        const detail = message(failure)
+        setFormError(detail)
+        notify(detail, 'error')
+      })
       .finally(() => setBusy(false))
   }
 
@@ -136,19 +140,24 @@ export function CustomersPage({ csrf, canAdd, canEdit, directory = 'customers' }
       .then((result) => {
         if (result.existing) {
           setExisting(result.existing)
+          notify('Ese documento ya está registrado.', 'info')
           return
         }
         setSuggested(result.draft)
+        notify('Borrador preparado. Revisa los datos antes de guardar.', 'info')
         setAssisting(false)
         setEditor('new')
       })
-      .catch((failure) => setFormError(message(failure)))
+      .catch((failure) => {
+        const detail = message(failure)
+        setFormError(detail)
+        notify(detail, 'error')
+      })
       .finally(() => setBusy(false))
   }
 
   return (
     <>
-      {notice && <p className="notice" role="status">{notice}</p>}
       {assisting && <FloatingForm title={`Preparar ficha de ${singular} con IA`} busy={busy} onClose={() => selectEditor(null)}>
         <form className="panel" onSubmit={analyze}>
           <p>Al pulsar Analizar, el texto se envía a Google Gemini. Pega solo los datos necesarios de un contacto.</p>
@@ -206,6 +215,7 @@ export function QuotesPage({ csrf, products, canAdd, canSell, onConvert }: {
   csrf?: string; products: CatalogProduct[]; canAdd: boolean; canSell: boolean
   onConvert: (quote: Quote) => void
 }) {
+  const { notify } = useToast()
   const [quotes, setQuotes] = useState<QuoteSummary[]>([])
   const [ready, setReady] = useState(false)
   const [activeQuote, setActiveQuote] = useState<Quote>()
@@ -229,7 +239,13 @@ export function QuotesPage({ csrf, products, canAdd, canSell, onConvert }: {
   async function act(operation: () => Promise<void>) {
     setError('')
     setBusy(true)
-    try { await operation() } catch (failure) { setError(message(failure)) } finally { setBusy(false) }
+    try {
+      await operation()
+    } catch (failure) {
+      const detail = message(failure)
+      setError(detail)
+      notify(detail, 'error')
+    } finally { setBusy(false) }
   }
 
   function createQuote(event: FormEvent<HTMLFormElement>) {
@@ -248,6 +264,7 @@ export function QuotesPage({ csrf, products, canAdd, canSell, onConvert }: {
         customer_id: customer.id, expires_on: data.get('expires_on'), items,
       })
       setQuotes((current) => [quote, ...current].slice(0, 100))
+      notify('Cotización #' + quote.id + ' registrada.')
       setActiveQuote(quote)
       setShowForm(false)
     })
@@ -312,7 +329,7 @@ export function QuotesPage({ csrf, products, canAdd, canSell, onConvert }: {
             <p>{activeQuote.customer_name} · Válida hasta {expiry(activeQuote.expires_on)}</p>
           </div>
           <div className="document-actions print-action">
-            <button onClick={() => window.print()}>Imprimir cotización</button>
+            <button onClick={() => { notify('Impresión solicitada.', 'info', 'print'); window.print() }}>Imprimir cotización</button>
             {canSell && !activeQuote.expired && !activeQuote.sale_id &&
               <button className="primary" onClick={() => onConvert(activeQuote)}>Llevar a caja</button>}
             <button onClick={() => setActiveQuote(undefined)}>Cerrar detalle</button>

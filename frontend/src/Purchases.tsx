@@ -1,3 +1,4 @@
+import { useToast } from './toast-context'
 import { FloatingForm } from './FloatingForm'
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { api, ApiError, message } from './api'
@@ -75,7 +76,7 @@ export function PurchasesPage({ csrf, products, canCreate, canReceive, canReturn
   const [returning, setReturning] = useState(false)
   const [uncertainReturn, setUncertainReturn] = useState<ReturnPayload>()
   const [error, setError] = useState('')
-  const [notice, setNotice] = useState('')
+  const { notify } = useToast()
   const nextRow = useRef(1)
   const orderHeading = useRef<HTMLHeadingElement>(null)
   const productName = useRef<HTMLInputElement>(null)
@@ -94,8 +95,13 @@ export function PurchasesPage({ csrf, products, canCreate, canReceive, canReturn
   async function act(operation: () => Promise<void>) {
     setBusy(true)
     setError('')
-    setNotice('')
-    try { await operation() } catch (failure) { setError(message(failure)) } finally { setBusy(false) }
+    try {
+      await operation()
+    } catch (failure) {
+      const detail = message(failure)
+      setError(detail)
+      notify(detail, 'error')
+    } finally { setBusy(false) }
   }
 
   function showOrder(id: number) {
@@ -126,6 +132,7 @@ export function PurchasesPage({ csrf, products, canCreate, canReceive, canReturn
     setOrder(undefined)
     setShowDraft(false)
     setForm(true)
+    notify('Borrador trasladado a la orden. Revisa los datos antes de guardar.', 'info')
   }
 
   function createOrder(event: FormEvent<HTMLFormElement>) {
@@ -145,7 +152,7 @@ export function PurchasesPage({ csrf, products, canCreate, canReceive, canReturn
         supplier_id: supplier.id, supplier_invoice_number: data.get('invoice'), items,
       })
       setForm(false)
-      setNotice('Orden de compra registrada.')
+      notify('Orden de compra registrada.')
       const [detail, list] = await Promise.all([orderDetails(id), orderList()])
       setOrder(detail.order)
       setOrders(list.orders)
@@ -161,7 +168,7 @@ export function PurchasesPage({ csrf, products, canCreate, canReceive, canReturn
       setSupplier(result.supplier)
       setSupplierDraft(undefined)
       setRegisteringSupplier(false)
-      setNotice('Proveedor registrado y seleccionado en la orden.')
+      notify('Proveedor registrado y seleccionado en la orden.')
     })
   }
 
@@ -174,7 +181,7 @@ export function PurchasesPage({ csrf, products, canCreate, canReceive, canReturn
       setCreatedProducts((current) => [...current, product])
       setSelectedProducts((current) => ({ ...current, [productRow]: String(product.id) }))
       setProductRow(undefined)
-      setNotice('Producto registrado y seleccionado en la orden.')
+      notify('Producto registrado y seleccionado en la orden.')
       try {
         await onStockChange()
       } catch {
@@ -192,7 +199,7 @@ export function PurchasesPage({ csrf, products, canCreate, canReceive, canReturn
       setOrder({ ...order, ...result })
       setOrders((current) => current?.map((item) => item.id === order.id ? { ...item, ...result } : item))
       setShowInvoiceForm(false)
-      setNotice('Factura asociada a la orden.')
+      notify('Factura asociada a la orden.')
     })
   }
 
@@ -219,7 +226,7 @@ export function PurchasesPage({ csrf, products, canCreate, canReceive, canReturn
       setUncertainReceipt(undefined)
       setReceiving(false)
       setOrder(undefined)
-      setNotice('Recepción registrada e inventario actualizado.')
+      notify('Recepción registrada e inventario actualizado.')
       const [detail, list] = await Promise.all([orderDetails(order.id), orderList(), onStockChange()])
       setOrder(detail.order)
       setOrders(list.orders)
@@ -252,7 +259,7 @@ export function PurchasesPage({ csrf, products, canCreate, canReceive, canReturn
       }
       setUncertainReturn(undefined)
       setReturning(false)
-      setNotice('Devolución al proveedor registrada.')
+      notify('Devolución al proveedor registrada.')
       const [detail, stock] = await Promise.allSettled([orderDetails(order.id), onStockChange()])
       setOrder(detail.status === 'fulfilled' ? detail.value.order : undefined)
       if (detail.status === 'rejected' || stock.status === 'rejected') {
@@ -264,7 +271,6 @@ export function PurchasesPage({ csrf, products, canCreate, canReceive, canReturn
   return (
     <>
       {error && <p className="alert" role="alert">{error}</p>}
-      {notice && <p className="notice" role="status">{notice}</p>}
       {showDraft && <InvoiceDraftPanel csrf={csrf} onUse={useDraft} onClose={() => setShowDraft(false)} />}
       {registeringSupplier && <FloatingForm title="Registrar proveedor de la factura" busy={busy} error={error} onClose={() => setRegisteringSupplier(false)}>
         <form className="panel" onSubmit={registerInvoiceSupplier}>
@@ -347,7 +353,7 @@ export function PurchasesPage({ csrf, products, canCreate, canReceive, canReturn
             </button>
             <button className="primary" disabled={busy || receiving || returning} onClick={() => {
               setOrder(undefined); setSupplier(null); setSupplierDraft(undefined); setRows([0]); setDraftLines({}); setSelectedProducts({}); setDraftInvoiceNumber('')
-              setForm(true); setError(''); setNotice('')
+              setForm(true); setError('')
             }}>Nueva orden</button>
           </div>}
         </div>

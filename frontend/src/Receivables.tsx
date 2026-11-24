@@ -1,3 +1,4 @@
+import { useToast } from './toast-context'
 import { FloatingFilters, FloatingForm } from './FloatingForm'
 import { useEffect, useState, type FormEvent } from 'react'
 import { api, ApiError, message } from './api'
@@ -30,7 +31,7 @@ export function Receivables({ csrf, canCollect, canCollectCash, onCollected }: {
   const [showCollection, setShowCollection] = useState(false)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
-  const [notice, setNotice] = useState('')
+  const { notify } = useToast()
   const [attempt, setAttempt] = useState<Collection>()
 
   useEffect(() => {
@@ -42,8 +43,14 @@ export function Receivables({ csrf, canCollect, canCollectCash, onCollected }: {
   }, [query])
 
   async function act(work: () => Promise<void>) {
-    setBusy(true); setError(''); setNotice('')
-    try { await work() } catch (failure) { setError(message(failure)) } finally { setBusy(false) }
+    setBusy(true); setError('')
+    try {
+      await work()
+    } catch (failure) {
+      const detail = message(failure)
+      setError(detail)
+      notify(detail, 'error')
+    } finally { setBusy(false) }
   }
 
   async function openDetail(id: number) {
@@ -66,7 +73,7 @@ export function Receivables({ csrf, canCollect, canCollectCash, onCollected }: {
       }
       setAttempt(undefined)
       setShowCollection(false)
-      setNotice('Cobro registrado.')
+      notify('Cobro registrado.')
       setQuery({ ...query })
       await Promise.all([openDetail(detail.id), onCollected()])
     })
@@ -74,7 +81,6 @@ export function Receivables({ csrf, canCollect, canCollectCash, onCollected }: {
 
   return <>
     {error && <p className="alert" role="alert">{error}</p>}
-    {notice && <p className="notice" role="status">{notice}</p>}
     {detail && <section className="panel">
       <header className="section-actions">
         <div><h2>{detail.customer}</h2><p>Venta #{detail.sale_id} · {statuses[detail.status]} · Vence {formatDay(detail.due_on)}</p></div>

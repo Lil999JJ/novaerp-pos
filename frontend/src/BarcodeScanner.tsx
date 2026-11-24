@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { Barcode, X } from 'lucide-react'
 import type { IScannerControls } from '@zxing/browser'
+import { useToast } from './toast-context'
 
 type Capture = { stream?: MediaStream; controls?: IScannerControls }
 
@@ -25,6 +26,7 @@ function failureMessage(error: unknown) {
 }
 
 export function BarcodeScanner({ onCode }: { onCode: (code: string) => void }) {
+  const { notify } = useToast()
   const video = useRef<HTMLVideoElement>(null)
   const session = useRef<Capture | null>(null)
   const preparingPreview = useRef(false)
@@ -54,19 +56,24 @@ export function BarcodeScanner({ onCode }: { onCode: (code: string) => void }) {
     }
   }, [stop])
 
+  function reportError(detail: string) {
+    setError(detail)
+    notify(detail, 'error', 'camera')
+  }
+
   async function start() {
     if (session.current) return
     if (preparingPreview.current) {
-      setError('La cámara se está cerrando. Intenta abrirla en unos segundos.')
+      reportError('La cámara se está cerrando. Intenta abrirla en unos segundos.')
       return
     }
     setError('')
     if (!window.isSecureContext) {
-      setError('Abre NovaERP por HTTPS para usar la cámara o escribe el código.')
+      reportError('Abre NovaERP por HTTPS para usar la cámara o escribe el código.')
       return
     }
     if (!navigator.mediaDevices?.getUserMedia) {
-      setError('Este navegador no permite acceder a la cámara. Escribe el código en el buscador.')
+      reportError('Este navegador no permite acceder a la cámara. Escribe el código en el buscador.')
       return
     }
     const capture: Capture = {}
@@ -98,12 +105,14 @@ export function BarcodeScanner({ onCode }: { onCode: (code: string) => void }) {
         stop()
         handleCode.current(result.getText())
       }).finally(() => { preparingPreview.current = false })
-      if (session.current === capture) capture.controls = controls
-      else if (capture.controls !== controls) controls.stop()
+      if (session.current === capture) {
+        capture.controls = controls
+        notify('Cámara lista para escanear.', 'info', 'camera')
+      } else if (capture.controls !== controls) controls.stop()
     } catch (failure) {
       if (session.current !== capture) return
       stop()
-      setError(failureMessage(failure))
+      reportError(failureMessage(failure))
     }
   }
 

@@ -1,0 +1,76 @@
+.action-toasts {
+  position: fixed;
+  z-index: 30;
+  inset: auto max(18px, env(safe-area-inset-right)) max(18px, env(safe-area-inset-bottom)) auto;
+  width: min(370px, calc(100% - 36px));
+  margin: 0;
+  padding: 0;
+  overflow: visible;
+  border: 0;
+  background: transparent;
+  list-style: none;
+  pointer-events: none;
+}
+
+.action-toast {
+  display: grid;
+  grid-template-columns: 20px minmax(0, 1fr) 34px;
+  align-items: center;
+  gap: 10px;
+  margin-top: 8px;
+  padding: 8px 8px 8px 13px;
+  border-radius: 12px;
+  background: #173630;
+  color: #f5faf8;
+  box-shadow: 0 8px 25px #101d2240;
+  animation: action-toast-in 180ms cubic-bezier(.2,.75,.25,1) both;
+}
+
+.action-toast[data-tone="info"] { background: #203b4a; }
+.action-toast[data-tone="error"] { background: #672e32; }
+.action-toasts .action-toast p { margin: 0; color: inherit; font-size: .875rem; line-height: 1.4; overflow-wrap: anywhere; }
+.action-toast-icon { color: #b4e8d1; }
+[data-tone="info"] .action-toast-icon { color: #b8e0f5; }
+[data-tone="error"] .action-toast-icon { color: #ffcbcd; }
+.action-toasts .action-toast .action-toast-close {
+  display: grid;
+  place-items: center;
+  width: 34px;
+  min-height: 34px;
+  padding: 0;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: inherit;
+  pointer-events: auto;
+}
+.action-toasts .action-toast-close:hover { background: #ffffff24; }
+.action-toasts .action-toast-close:focus-visible { outline: 2px solid currentColor; outline-offset: 1px; }
+
+.action-toast-announcements {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+
+@keyframes action-toast-in {
+  from { opacity: .25; transform: translateY(6px); }
+  to { opacity: 1; transform: none; }
+}
+
+@media (max-width: 600px) {
+  .action-toasts {
+    inset: max(8px, env(safe-area-inset-top)) max(10px, env(safe-area-inset-right)) auto auto;
+    width: min(370px, calc(100% - 20px));
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .action-toast { animation: none; }
+}
+
+@media print {
+  .action-toasts { display: none !important; }
+}

@@ -1,3 +1,4 @@
+import { useToast } from './toast-context'
 import { FloatingForm } from './FloatingForm'
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { api, ApiError, message } from './api'
@@ -53,7 +54,7 @@ export function SaleReturns({ saleId, canReturn, hasShift, csrf, onSaved }: {
   const [reason, setReason] = useState('')
   const [showReturnForm, setShowReturnForm] = useState(false)
   const [busy, setBusy] = useState(false)
-  const [notice, setNotice] = useState('')
+  const { notify } = useToast()
   const [error, setError] = useState('')
   const [retry, setRetry] = useState<Submission>()
   const [voidPending, setVoidPending] = useState(false)
@@ -95,7 +96,11 @@ export function SaleReturns({ saleId, canReturn, hasShift, csrf, onSaved }: {
     setBusy(true)
     setError('')
     void api<ReturnDocument>(path + id + '/').then(setDocument)
-      .catch((failure) => setError(message(failure))).finally(() => setBusy(false))
+      .catch((failure) => {
+        const detail = message(failure)
+        setError(detail)
+        notify(detail, 'error')
+      }).finally(() => setBusy(false))
   }
 
   function updateLine(id: number, values: Partial<SelectedLine>) {
@@ -121,7 +126,6 @@ export function SaleReturns({ saleId, canReturn, hasShift, csrf, onSaved }: {
     setVoidPending(true)
     setShowReturnForm(true)
     setError('')
-    setNotice('')
   }
 
   function submit(event: FormEvent<HTMLFormElement>) {
@@ -142,7 +146,6 @@ export function SaleReturns({ saleId, canReturn, hasShift, csrf, onSaved }: {
     }
     setBusy(true)
     setError('')
-    setNotice('')
     void (async () => {
       let saved: { id: number }
       try {
@@ -167,7 +170,7 @@ export function SaleReturns({ saleId, canReturn, hasShift, csrf, onSaved }: {
       setVoidPending(false)
       setReason('')
       setShowReturnForm(false)
-      setNotice((payload.payments.some((payment) => payment.voided) ? 'Anulación' : 'Devolución') + ' #' + saved.id + ' registrada.')
+      notify((payload.payments.some((payment) => payment.voided) ? 'Anulación' : 'Devolución') + ' #' + saved.id + ' registrada.')
       const [availability, refreshed] = await Promise.allSettled([api<Availability>(path), onSaved()])
       if (availability.status === 'fulfilled') {
         setData(availability.value)
@@ -179,7 +182,11 @@ export function SaleReturns({ saleId, canReturn, hasShift, csrf, onSaved }: {
       if (refreshed.status === 'rejected') {
         setError('La devolución se guardó. Recarga la página para actualizar el turno y el inventario.')
       }
-    })().catch((failure) => setError(message(failure))).finally(() => setBusy(false))
+    })().catch((failure) => {
+      const detail = message(failure)
+      setError(detail)
+      notify(detail, 'error')
+    }).finally(() => setBusy(false))
   }
 
   return (
@@ -187,7 +194,6 @@ export function SaleReturns({ saleId, canReturn, hasShift, csrf, onSaved }: {
     <section className="panel sale-returns" id="sale-return-panel" aria-labelledby="return-title">
       <h2 ref={title} id="return-title" tabIndex={-1}>Devoluciones y anulaciones de la venta #{saleId}</h2>
       {error && <p className="alert" role="alert">{error}</p>}
-      {notice && <p className="notice" role="status">{notice}</p>}
       {data && canReturn && hasRemainingItems && (
         <>
           {!hasShift && <p>Abre un turno desde Caja para registrar una devolución.</p>}
@@ -299,7 +305,7 @@ export function SaleReturns({ saleId, canReturn, hasShift, csrf, onSaved }: {
           {payment.reference && <small>Referencia {payment.reference}</small>}</li>
       ))}</ul>}
       <div className="receipt-actions">
-        <button type="button" onClick={() => window.print()}>Imprimir comprobante</button>
+        <button type="button" onClick={() => { notify('Impresión solicitada.', 'info', 'print'); window.print() }}>Imprimir comprobante</button>
         <button type="button" onClick={() => setDocument(undefined)}>Cerrar comprobante</button>
       </div>
     </section>}

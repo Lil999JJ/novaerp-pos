@@ -1,3 +1,4 @@
+import { useToast } from './toast-context'
 import { FloatingFilters } from './FloatingForm'
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { api, message } from './api'
@@ -29,6 +30,7 @@ const time = (value: string | null) => value ? date.format(new Date(value)) : '�
 export function ShiftClosingDocument({ closing, cashier, onClose }: {
   closing: Shift; cashier?: string; onClose?: () => void
 }) {
+  const { notify } = useToast()
   const heading = useRef<HTMLHeadingElement>(null)
   const fromHistory = Boolean(onClose)
   useEffect(() => { if (fromHistory) heading.current?.focus() }, [closing.id, fromHistory])
@@ -42,7 +44,7 @@ export function ShiftClosingDocument({ closing, cashier, onClose }: {
           <p>Apertura {time(closing.opened_at)} · Cierre {time(closing.closed_at)}</p>
         </div>
         <div className="document-actions print-action">
-          <button type="button" onClick={() => window.print()}>Imprimir cierre</button>
+          <button type="button" onClick={() => { notify('Impresión solicitada.', 'info', 'print'); window.print() }}>Imprimir cierre</button>
           {onClose && <button type="button" onClick={onClose}>Volver al historial</button>}
         </div>
       </header>

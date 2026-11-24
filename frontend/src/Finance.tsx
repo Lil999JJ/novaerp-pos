@@ -1,3 +1,4 @@
+import { useToast } from './toast-context'
 import { FloatingFilters, FloatingForm } from './FloatingForm'
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { api, message } from './api'
@@ -40,7 +41,7 @@ export function ReconciliationPage({ csrf, canConfirm }: { csrf?: string; canCon
   const [selected, setSelected] = useState<BankPayment>()
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
-  const [notice, setNotice] = useState('')
+  const { notify } = useToast()
   const formTitle = useRef<HTMLHeadingElement>(null)
   const filters = new URLSearchParams({ status, q: query }).toString()
   const payments = result?.key === filters ? result.payments : undefined
@@ -57,7 +58,6 @@ export function ReconciliationPage({ csrf, canConfirm }: { csrf?: string; canCon
   function searchPayments(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
     setSelected(undefined)
-    setNotice('')
     setError('')
     setQuery(search.trim())
     setRevision((value) => value + 1)
@@ -69,24 +69,26 @@ export function ReconciliationPage({ csrf, canConfirm }: { csrf?: string; canCon
     const data = Object.fromEntries(new FormData(event.currentTarget))
     setBusy(true)
     setError('')
-    setNotice('')
     void api('reconciliation/' + selected.id + '/', csrf, data)
       .then(() => {
         setResult((current) => current && {
           ...current, payments: current.payments.filter((payment) => payment.id !== selected.id),
         })
         setSelected(undefined)
-        setNotice('Pago conciliado.')
+        notify('Pago conciliado.')
         setRevision((value) => value + 1)
       })
-      .catch((failure) => setError(message(failure)))
+      .catch((failure) => {
+        const detail = message(failure)
+        setError(detail)
+        notify(detail, 'error')
+      })
       .finally(() => setBusy(false))
   }
 
   return (
     <>
       {error && <p className="alert" role="alert">{error}</p>}
-      {notice && <p className="notice" role="status">{notice}</p>}
       {selected && <FloatingForm title={`Conciliar pago de la venta #${selected.sale_id}`} headingRef={formTitle} busy={busy} error={error} onClose={() => { setSelected(undefined); setError('') }}>
         <form className="panel" onSubmit={confirm} key={selected.id}>
           <p className="finance-context">{methods[selected.method]} · {formatAmount(selected.amount)}
@@ -107,7 +109,7 @@ export function ReconciliationPage({ csrf, canConfirm }: { csrf?: string; canCon
         <FloatingFilters>
           <form className="finance-filters" onSubmit={searchPayments}>
             <label>Estado<select value={status} disabled={busy} onChange={(event) => {
-              setSelected(undefined); setError(''); setNotice('')
+              setSelected(undefined); setError('')
               setStatus(event.target.value as Status)
             }}>
               <option value="pending">Pendientes</option><option value="confirmed">Conciliados</option><option value="voided">Anulados</option>
@@ -134,7 +136,7 @@ export function ReconciliationPage({ csrf, canConfirm }: { csrf?: string; canCon
               {status === 'voided' && <td>#{payment.voided_return}</td>}
               {status === 'pending' && canConfirm && <td><button type="button" disabled={busy}
                 aria-label={'Conciliar pago ' + payment.id + ' de venta ' + payment.sale_id}
-                onClick={() => { setSelected(payment); setError(''); setNotice('') }}>Conciliar</button></td>}
+                onClick={() => { setSelected(payment); setError('') }}>Conciliar</button></td>}
             </tr>
           ))}</tbody>
         </table></div> : !error && <p className="empty">{
@@ -146,6 +148,7 @@ export function ReconciliationPage({ csrf, canConfirm }: { csrf?: string; canCon
 }
 
 export function SalesReportPage() {
+  const { notify } = useToast()
   const [report, setReport] = useState<Report>()
   const [range, setRange] = useState<Range>({ start: '', end: '' })
   const [busy, setBusy] = useState(false)
@@ -169,7 +172,11 @@ export function SalesReportPage() {
     const params = new URLSearchParams(range)
     void api<Report>('reports/sales/?' + params.toString())
       .then(setReport)
-      .catch((failure) => setError(message(failure)))
+      .catch((failure) => {
+        const detail = message(failure)
+        setError(detail)
+        notify(detail, 'error')
+      })
       .finally(() => setBusy(false))
   }
 
@@ -192,8 +199,8 @@ export function SalesReportPage() {
         <header className="section-actions">
           <div><h2>Ventas diarias</h2><p>{formatDay(report.start)} – {formatDay(report.end)}</p></div>
           <div className="document-actions print-action">
-            <a className="button-link" href={exportUrl}>Descargar CSV</a>
-            <button type="button" onClick={() => window.print()}>Imprimir reporte</button>
+            <a className="button-link" href={exportUrl} onClick={() => notify('Descarga del CSV solicitada.', 'info', 'export')}>Descargar CSV</a>
+            <button type="button" onClick={() => { notify('Impresión solicitada.', 'info', 'print'); window.print() }}>Imprimir reporte</button>
           </div>
         </header>
         <dl className="closing-totals">

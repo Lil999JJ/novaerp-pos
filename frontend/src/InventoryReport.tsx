@@ -1,3 +1,4 @@
+import { useToast } from './toast-context'
 import { FloatingFilters } from './FloatingForm'
 import { useEffect, useState, type FormEvent } from 'react'
 import { api, message } from './api'
@@ -26,6 +27,7 @@ function InventoryTable({ rows }: { rows: Row[] }) {
 }
 
 export function InventoryReport() {
+  const { notify } = useToast()
   const [filters, setFilters] = useState(initialFilters)
   const [query, setQuery] = useState({ filters: initialFilters, page: 1 })
   const [report, setReport] = useState<Results>()
@@ -50,9 +52,10 @@ export function InventoryReport() {
       setPrintRows(undefined)
     }
     window.addEventListener('afterprint', finishPrint)
+    notify('Impresión solicitada.', 'info', 'print')
     window.print()
     return () => window.removeEventListener('afterprint', finishPrint)
-  }, [printRows])
+  }, [notify, printRows])
 
   function load(next: typeof query) {
     setReport(undefined)
@@ -71,7 +74,12 @@ export function InventoryReport() {
     setPrintError('')
     const params = new URLSearchParams({ ...query.filters, format: 'print' })
     void api<{ products: Row[] }>(path + '?' + params).then(({ products }) => setPrintRows(products))
-      .catch((failure) => { setPrintError(message(failure)); setPrinting(false) })
+      .catch((failure) => {
+        const detail = message(failure)
+        setPrintError(detail)
+        notify(detail, 'error')
+        setPrinting(false)
+      })
   }
 
   const exportUrl = '/api/' + path + '?' + new URLSearchParams({ ...query.filters, format: 'csv' })
@@ -100,7 +108,7 @@ export function InventoryReport() {
             {query.filters.q && ' · Búsqueda: ' + query.filters.q}</p>}
         </div>
         {report && <div className="document-actions print-action">
-          <a href={exportUrl} className="button-link">Descargar CSV</a>
+          <a href={exportUrl} onClick={() => notify('Descarga del CSV solicitada.', 'info', 'export')} className="button-link">Descargar CSV</a>
           <button type="button" disabled={printing || !report.count} onClick={print}>
             {printing ? 'Preparando impresión…' : 'Imprimir reporte'}
           </button>

@@ -1,3 +1,4 @@
+import { useToast } from './toast-context'
 import { FloatingForm } from './FloatingForm'
 import { useState, type FormEvent } from 'react'
 import { message, upload } from './api'
@@ -17,6 +18,7 @@ const formats = { pdf: 'application/pdf', png: 'image/png', jpg: 'image/jpeg', j
 export function InvoiceDraftPanel({ csrf, onUse, onClose }: {
   csrf?: string; onUse: (draft: InvoiceDraft) => void; onClose: () => void
 }) {
+  const { notify } = useToast()
   const [file, setFile] = useState<File>()
   const [draft, setDraft] = useState<InvoiceDraft>()
   const [busy, setBusy] = useState(false)
@@ -35,7 +37,12 @@ export function InvoiceDraftPanel({ csrf, onUse, onClose }: {
     try {
       const result = await upload<{ draft: InvoiceDraft }>('purchases/invoice-draft/', file, mime, csrf)
       setDraft(result.draft)
-    } catch (failure) { setError(message(failure)) }
+      notify('Borrador listo para revisar.', 'info')
+    } catch (failure) {
+      const detail = message(failure)
+      setError(detail)
+      notify(detail, 'error')
+    }
     finally { setBusy(false) }
   }
 

@@ -1,3 +1,4 @@
+import { useToast } from './toast-context'
 import { FloatingForm } from './FloatingForm'
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { api, ApiError, message } from './api'
@@ -28,7 +29,7 @@ export function StockCounts({ productId, csrf, snapshot, canRecord, canReview, o
   const [countSnapshot, setCountSnapshot] = useState<StockSnapshot>()
   const [review, setReview] = useState<Count>()
   const [busy, setBusy] = useState(false)
-  const [notice, setNotice] = useState('')
+  const { notify } = useToast()
   const [error, setError] = useState('')
   const reference = useRef<string | undefined>(undefined)
   const path = 'products/' + productId + '/counts/'
@@ -50,7 +51,6 @@ export function StockCounts({ productId, csrf, snapshot, canRecord, canReview, o
     if (!countSnapshot) return
     setBusy(true)
     setError('')
-    setNotice('')
     const operation = reference.current ?? crypto.randomUUID()
     reference.current = operation
     void api(path, csrf, {
@@ -60,10 +60,12 @@ export function StockCounts({ productId, csrf, snapshot, canRecord, canReview, o
     }).then(() => {
       reference.current = undefined
       setRecording(false)
-      setNotice(Number(counted) === countSnapshot.stock ? 'Conteo registrado sin diferencia.' : 'Conteo enviado a revisión.')
+      notify(Number(counted) === countSnapshot.stock ? 'Conteo registrado sin diferencia.' : 'Conteo enviado a revisión.')
       return refresh()
     }).catch(async (failure) => {
-      setError(message(failure))
+      const detail = message(failure)
+      setError(detail)
+      notify(detail, 'error')
       if (failure instanceof ApiError && failure.status === 409) {
         reference.current = undefined
         setRecording(false)
@@ -76,13 +78,14 @@ export function StockCounts({ productId, csrf, snapshot, canRecord, canReview, o
     if (!review) return
     setBusy(true)
     setError('')
-    setNotice('')
     void api(path + review.id + '/', csrf, { action }).then(() => {
       setReview(undefined)
-      setNotice(action === 'apply' ? 'Ajuste aplicado al inventario.' : 'Conteo rechazado.')
+      notify(action === 'apply' ? 'Ajuste aplicado al inventario.' : 'Conteo rechazado.')
       return refresh()
     }).catch(async (failure) => {
-      setError(message(failure))
+      const detail = message(failure)
+      setError(detail)
+      notify(detail, 'error')
       if (failure instanceof ApiError && failure.status === 409) {
         setReview(undefined)
         await refresh().catch(() => undefined)
@@ -95,11 +98,10 @@ export function StockCounts({ productId, csrf, snapshot, canRecord, canReview, o
       <div className="section-actions">
         <h3>Conteos físicos</h3>
         {canRecord && snapshot && !recording && !review && <button type="button" disabled={busy} onClick={() => {
-          setCounted(''); setReason(''); setNotice(''); setError('')
+          setCounted(''); setReason(''); setError('')
           setCountSnapshot(snapshot); setRecording(true)
         }}>Registrar conteo</button>}
       </div>
-      {notice && <p className="notice" role="status">{notice}</p>}
       {error && <p className="alert" role="alert">{error}</p>}
       {recording && countSnapshot && <FloatingForm title="Registrar conteo físico" busy={busy} error={error} onClose={() => { reference.current = undefined; setRecording(false) }}>
         <form className="count-form" onSubmit={record}>
@@ -137,7 +139,7 @@ export function StockCounts({ productId, csrf, snapshot, canRecord, canReview, o
           </td>
           {canReview && <td>{count.status === 'pending' && <button
             disabled={busy || recording || Boolean(review)} aria-label={'Revisar conteo ' + count.id}
-            onClick={() => { setReview(count); setError(''); setNotice('') }}>Revisar</button>}</td>}
+            onClick={() => { setReview(count); setError('') }}>Revisar</button>}</td>}
         </tr>)}</tbody>
       </table></div> : !error && <p className="empty">{counts ? 'Todavía no hay conteos para este producto.' : 'Cargando conteos…'}</p>}
     </div>

@@ -1,3 +1,4 @@
+import { useToast } from './toast-context'
 import { FloatingFilters, FloatingForm } from './FloatingForm'
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { api, message } from './api'
@@ -25,7 +26,7 @@ export function UserManagement({ csrf }: { csrf: string }) {
   const [saving, setSaving] = useState(false)
   const [listError, setListError] = useState('')
   const [formError, setFormError] = useState('')
-  const [notice, setNotice] = useState('')
+  const { notify } = useToast()
   const editorHeading = useRef<HTMLHeadingElement>(null)
 
   useEffect(() => { if (editor || access || recovery) editorHeading.current?.focus() }, [editor, access, recovery])
@@ -49,7 +50,6 @@ export function UserManagement({ csrf }: { csrf: string }) {
 
   function openEditor(next?: Account | 'new') {
     setFormError('')
-    setNotice('')
     setEditor(next)
     setAccess(undefined)
     setRecovery(undefined)
@@ -74,9 +74,13 @@ export function UserManagement({ csrf }: { csrf: string }) {
         await api(path + access.account.id + '/access/', csrf, { action: access.action })
         load({ ...request })
       }
-      setNotice(accessLabels[access.action][2])
+      notify(accessLabels[access.action][2])
       setAccess(undefined)
-    } catch (failure) { setFormError(message(failure)) }
+    } catch (failure) {
+      const detail = message(failure)
+      setFormError(detail)
+      notify(detail, 'error')
+    }
     finally { setSaving(false) }
   }
 
@@ -92,36 +96,37 @@ export function UserManagement({ csrf }: { csrf: string }) {
 
     setSaving(true)
     setFormError('')
-    setNotice('')
     try {
       if (editor === 'new') {
         const { user } = await api<{ user: Account }>(path, csrf, {
           roles, username: form.get('username'), first_name: form.get('first_name'),
           last_name: form.get('last_name'), password: form.get('password'),
         })
-        setNotice('Usuario creado.')
+        notify('Usuario creado.')
         setSearch(user.username)
         load({ q: user.username, page: 1 })
       } else {
         await api(path + editor.id + '/roles/', csrf, { roles })
-        setNotice('Roles actualizados.')
+        notify('Roles actualizados.')
         load({ ...request })
       }
       setEditor(undefined)
-    } catch (failure) { setFormError(message(failure)) }
+    } catch (failure) {
+      const detail = message(failure)
+      setFormError(detail)
+      notify(detail, 'error')
+    }
     finally { setSaving(false) }
   }
 
   return <>
-    {notice && <p className="notice" role="status">{notice}</p>}
     {recovery && <FloatingForm title="Enlace de recuperación" headingRef={editorHeading} onClose={() => openEditor()}>
-      {notice && <p className="notice" role="status">{notice}</p>}
       <p>Vence a las {localTime.format(new Date(recovery.expiresAt))}, hora de Santo Domingo.</p>
       <label>Enlace<input value={recovery.url} readOnly onFocus={(event) => event.target.select()} /></label>
       <div className="document-actions">
         {navigator.clipboard && <button type="button" onClick={() => {
-          void navigator.clipboard.writeText(recovery.url).then(() => setNotice('Enlace copiado.'))
-            .catch(() => setNotice('Selecciona el enlace para copiarlo.'))
+          void navigator.clipboard.writeText(recovery.url).then(() => notify('Enlace copiado.'))
+            .catch(() => notify('Selecciona el enlace para copiarlo.', 'info'))
         }}>Copiar enlace</button>}
         <button type="button" onClick={() => openEditor()}>Cerrar</button>
       </div>

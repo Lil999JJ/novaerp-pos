@@ -1,5 +1,6 @@
 import { X } from 'lucide-react'
 import { useId, useLayoutEffect, useRef, useState, type ReactNode, type Ref } from 'react'
+import { useToast } from './toast-context'
 import './FloatingForm.css'
 
 type Props = {
@@ -12,6 +13,7 @@ type Props = {
 }
 
 export function FloatingForm({ title, onClose, busy, error, headingRef, children }: Props) {
+  const { registerLayer } = useToast()
   const modal = useRef<HTMLDialogElement>(null)
   const timer = useRef<number>(undefined)
   const [closing, setClosing] = useState(false)
@@ -22,11 +24,13 @@ export function FloatingForm({ title, onClose, busy, error, headingRef, children
     if (!dialog) return
     dialog.showModal()
     dialog.querySelector('h2')?.focus()
+    const unregister = registerLayer(dialog)
     return () => {
+      unregister()
       window.clearTimeout(timer.current)
       dialog.close()
     }
-  }, [])
+  }, [registerLayer])
 
   function dismiss() {
     if (busy || closing) return
@@ -53,11 +57,12 @@ export function FloatingForm({ title, onClose, busy, error, headingRef, children
 }
 
 export function FloatingFilters({ children }: { children: ReactNode }) {
+  const { notify } = useToast()
   const [open, setOpen] = useState(false)
   return <div className="floating-filters">
     <button type="button" aria-haspopup="dialog" onClick={() => setOpen(true)}>Filtros</button>
     {open && <FloatingForm title="Filtros" onClose={() => setOpen(false)}>
-      <div onSubmit={() => setOpen(false)}>{children}</div>
+      <div onSubmit={() => { setOpen(false); notify('Filtros aplicados.', 'info', 'filters') }}>{children}</div>
     </FloatingForm>}
   </div>
 }

@@ -1,3 +1,4 @@
+import { useToast } from './toast-context'
 import { FloatingForm } from './FloatingForm'
 import { useState, type FormEvent } from 'react'
 import { api, message } from './api'
@@ -14,6 +15,7 @@ type Preview = {
 export function ProductImport({ csrf, onCancel, onImported }: {
   csrf?: string; onCancel: () => void; onImported: (count: number) => void
 }) {
+  const { notify } = useToast()
   const [file, setFile] = useState<File>()
   const [text, setText] = useState('')
   const [preview, setPreview] = useState<Preview>()
@@ -35,9 +37,16 @@ export function ProductImport({ csrf, onCancel, onImported }: {
       if (new TextEncoder().encode(JSON.stringify(payload)).length > 64 * 1024) {
         throw new Error('El archivo es demasiado grande para procesarlo. Divídelo en dos lotes.')
       }
-      setPreview(await api<Preview>(path, csrf, payload))
+      const result = await api<Preview>(path, csrf, payload)
+      setPreview(result)
+      notify(result.errors.length ? 'El CSV tiene filas que debes corregir.' : 'CSV validado. Revisa los productos antes de importar.',
+        result.errors.length ? 'error' : 'info')
       setText(content)
-    } catch (failure) { setError(message(failure)) }
+    } catch (failure) {
+      const detail = message(failure)
+      setError(detail)
+      notify(detail, 'error')
+    }
     finally { setBusy(false) }
   }
 
@@ -50,7 +59,9 @@ export function ProductImport({ csrf, onCancel, onImported }: {
       onImported(result.imported)
     } catch (failure) {
       setPreview(undefined)
-      setError(message(failure))
+      const detail = message(failure)
+      setError(detail)
+      notify(detail, 'error')
     } finally { setBusy(false) }
   }
 
@@ -62,7 +73,7 @@ export function ProductImport({ csrf, onCancel, onImported }: {
         }} /></label>
         <button type="submit" disabled={busy}>Validar archivo</button>
         <button type="button" disabled={busy} onClick={onCancel}>Cerrar</button>
-        <a className="button-link" href={template} download="plantilla-productos.csv">Descargar plantilla</a>
+        <a className="button-link" href={template} onClick={() => notify('Descarga de la plantilla solicitada.', 'info', 'export')} download="plantilla-productos.csv">Descargar plantilla</a>
       </form>
       <p>Usa CSV en UTF-8 con hasta 200 productos por archivo.</p>
       {error && <p className="alert" role="alert">{error}</p>}

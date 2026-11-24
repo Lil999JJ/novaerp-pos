@@ -1,3 +1,4 @@
+import { useToast } from './toast-context'
 import { FloatingForm } from './FloatingForm'
 import { useState, type FormEvent } from 'react'
 import { api, message } from './api'
@@ -5,6 +6,7 @@ import { api, message } from './api'
 export function AdminMfaSettings({ csrf, enabled, onEnabled }: {
   csrf: string; enabled: boolean; onEnabled: () => void
 }) {
+  const { notify } = useToast()
   const [pending, setPending] = useState<{ secret: string; username: string }>()
   const [backupCodes, setBackupCodes] = useState<string[]>()
   const [error, setError] = useState('')
@@ -20,13 +22,19 @@ export function AdminMfaSettings({ csrf, enabled, onEnabled }: {
     try {
       if (!pending) {
         setPending(await api('mfa/setup/', csrf, { password: form.get('password') }))
+        notify('Configuración del autenticador preparada.', 'info')
       } else {
         const result = await api<{ backup_codes: string[] }>('mfa/enable/', csrf, { code: form.get('code') })
         setPending(undefined)
         setBackupCodes(result.backup_codes)
         onEnabled()
+        notify('Verificación en dos pasos activada.')
       }
-    } catch (failure) { setError(message(failure)) }
+    } catch (failure) {
+      const detail = message(failure)
+      setError(detail)
+      notify(detail, 'error')
+    }
     finally { setBusy(false) }
   }
 

@@ -1,3 +1,4 @@
+import { useToast } from './toast-context'
 import { FloatingFilters, FloatingForm } from './FloatingForm'
 import { useEffect, useState, type FormEvent } from 'react'
 import { api, ApiError, message } from './api'
@@ -38,7 +39,7 @@ export function Payables({ csrf, canCreate, canPay, canCredit }: {
   const [showPayment, setShowPayment] = useState(false)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
-  const [notice, setNotice] = useState('')
+  const { notify } = useToast()
   const [attempt, setAttempt] = useState<PaymentFields>()
   const [showCredit, setShowCredit] = useState(false)
 
@@ -51,8 +52,14 @@ export function Payables({ csrf, canCreate, canPay, canCredit }: {
   }, [query])
 
   async function act(work: () => Promise<void>) {
-    setBusy(true); setError(''); setNotice('')
-    try { await work() } catch (failure) { setError(message(failure)) } finally { setBusy(false) }
+    setBusy(true); setError('')
+    try {
+      await work()
+    } catch (failure) {
+      const detail = message(failure)
+      setError(detail)
+      notify(detail, 'error')
+    } finally { setBusy(false) }
   }
 
   function refreshList() { setQuery({ ...query }) }
@@ -81,7 +88,7 @@ export function Payables({ csrf, canCreate, canPay, canCredit }: {
         order_id: Number(data.get('order')), amount: data.get('amount'), due_on: data.get('due_on'),
       })
       setShowCreate(false)
-      setNotice('Cuenta por pagar registrada.')
+      notify('Cuenta por pagar registrada.')
       refreshList()
       await openDetail(id)
     })
@@ -104,7 +111,7 @@ export function Payables({ csrf, canCreate, canPay, canCredit }: {
       }
       setAttempt(undefined)
       setShowPayment(false)
-      setNotice('Abono registrado.')
+      notify('Abono registrado.')
       refreshList()
       await openDetail(detail.id)
     })
@@ -119,7 +126,7 @@ export function Payables({ csrf, canCreate, canPay, canCredit }: {
         return_id: Number(data.get('return_id')), reference: data.get('reference'), amount: data.get('amount'),
       })
       setShowCredit(false)
-      setNotice('Nota de crédito aplicada al saldo de la factura.')
+      notify('Nota de crédito aplicada al saldo de la factura.')
       refreshList()
       await openDetail(detail.id)
     })
@@ -127,7 +134,6 @@ export function Payables({ csrf, canCreate, canPay, canCredit }: {
 
   return <>
     {error && <p className="alert" role="alert">{error}</p>}
-    {notice && <p className="notice" role="status">{notice}</p>}
     {showCreate && <FloatingForm title="Registrar cuenta por pagar" busy={busy} error={error} onClose={() => setShowCreate(false)}>
       <section className="panel">
         <FloatingFilters><form className="finance-filters" onSubmit={(event) => {

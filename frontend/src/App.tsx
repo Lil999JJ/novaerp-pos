@@ -1,3 +1,4 @@
+import { useToast } from './toast-context'
 import { FloatingForm } from './FloatingForm'
 import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from 'react'
 import {
@@ -111,7 +112,7 @@ function App() {
   const [receipt, setReceipt] = useState<Receipt>()
   const [showReturns, setShowReturns] = useState(false)
   const [error, setError] = useState('')
-  const [notice, setNotice] = useState('')
+  const { notify, clear: clearNotices } = useToast()
   const [busy, setBusy] = useState(false)
   const [productForm, setProductForm] = useState<Product | 'new'>()
   const [showProductImport, setShowProductImport] = useState(false)
@@ -208,15 +209,22 @@ function App() {
   const basketQuantity = (checkoutQuote?.lines ?? cart).reduce((sum, line) => sum + line.quantity, 0)
   const cartQuantities = new Map(cart.map(({ product, quantity }) => [product.id, quantity]))
 
-  async function perform(work: () => Promise<void>) {
+  async function perform(work: () => Promise<void>, group = 'app-action') {
     setBusy(true)
     setError('')
-    setNotice('')
-    try { await work() } catch (err) { setError(message(err)) } finally { setBusy(false) }
+    try {
+      await work()
+    } catch (err) {
+      const detail = message(err)
+      setError(detail)
+      notify(detail, 'error', group)
+    } finally { setBusy(false) }
   }
 
   function changeRegisterTheme(theme: RegisterTheme) {
+    if (theme === registerTheme) return
     setRegisterTheme(theme)
+    notify(theme === 'light' ? 'Modo claro activado.' : 'Modo oscuro activado.', 'info', 'theme')
     try {
       window.localStorage.setItem(registerThemeKey, theme)
     } catch {
@@ -231,6 +239,7 @@ function App() {
       const result = await api<Session>(session?.mfa_required ? 'mfa/verify' : 'login', csrf, data)
       setPage(result.user?.sell ? 'Caja' : 'Inventario')
       setSession(result)
+      if (result.user) notify('Sesión iniciada.', 'success', 'app-action')
     })
   }
 
@@ -242,6 +251,7 @@ function App() {
       return next.sort((left, right) => left.product.id - right.product.id)
     })
     setCheckout(undefined)
+    notify(delta > 0 ? product.name + ' agregado a la venta.' : 'Se quitó una unidad de ' + product.name + '.', 'info', 'cart')
   }
 
   function scan(event: KeyboardEvent<HTMLInputElement>) {
@@ -252,21 +262,23 @@ function App() {
   function addScannedProduct(raw: string, camera: boolean) {
     const code = raw.trim()
     if (!canScan || !code) return
-    setNotice('')
     setError('')
     const found = code.length <= 48 ? findScannedProduct(activeProducts, code) : undefined
     if (!found) {
-      if (camera) setError('El código capturado no coincide con ningún producto del catálogo.')
+      const detail = 'El código no coincide con ningún producto del catálogo.'
+      if (camera) setError(detail)
+      notify(detail, 'error', 'cart')
       return
     }
     const reserved = cart.find((line) => line.product.id === found.id)?.quantity ?? 0
     if (reserved >= found.stock) {
-      setError('No quedan unidades disponibles de ' + found.name + '.')
+      const detail = 'No quedan unidades disponibles de ' + found.name + '.'
+      setError(detail)
+      notify(detail, 'error', 'cart')
       return
     }
     changeQuantity(found, 1)
     setQuery('')
-    setNotice(found.name + ' agregado a la venta.')
   }
 
   function changeShift(event: FormEvent<HTMLFormElement>) {
@@ -277,6 +289,7 @@ function App() {
       const data = await api<{ shift: Shift }>('shift', csrf, { amount, action, shift_id: shift?.id })
       setShift(action === 'open' ? data.shift : null)
       setClosing(action === 'close' ? data.shift : null)
+      notify(action === 'open' ? 'Turno de caja abierto.' : 'Turno de caja cerrado.', 'success', 'app-action')
       setShowOpenShift(false)
       setShowCloseShift(false)
       setShowCashMovement(false)
@@ -309,7 +322,7 @@ function App() {
       setClosing(current.last_closed)
       setCashAttempt(undefined)
       setShowCashMovement(false)
-      setNotice('Movimiento de efectivo registrado.')
+      notify('Movimiento de efectivo registrado.', 'success', 'app-action')
     })
   }
 
@@ -321,8 +334,12 @@ function App() {
       if (productForm === 'new') {
         await api('products', csrf, { ...data, stock: Number(data.stock) })
         setProductForm(undefined)
-        setNotice('Producto registrado.')
-        await refreshProducts()
+        notify('Producto registrado.', 'success', 'app-action')
+        await refreshProducts().catch(() => {
+          const detail = 'El producto se guardó. Recarga la página para actualizar el catálogo.'
+          setError(detail)
+          notify(detail, 'error', 'refresh')
+        })
         return
       }
       const { product } = await api<{ product: Product }>('products/' + productForm.id, csrf, {
@@ -344,7 +361,8 @@ function App() {
         setCheckout(undefined)
         setPayments([{ method: 'cash', amount: '', reference: '' }])
       }
-      setNotice(changedCartTotal ? 'Producto actualizado. Revisa el carrito y los pagos antes de cobrar.' : 'Producto actualizado.')
+      notify(changedCartTotal ? 'Producto actualizado. Revisa el carrito y los pagos antes de cobrar.' : 'Producto actualizado.',
+        'success', 'app-action')
       setProductForm(undefined)
     })
   }
@@ -388,17 +406,23 @@ function App() {
       setShowCheckout(false)
       setCreditDueOn('')
       setReceipt(result.sale)
+      notify('Venta #' + result.sale.id + ' registrada.', 'success', 'cart')
       setCart([])
       setSaleCustomer(null)
       setCheckoutQuote(null)
       setOnCredit(false)
       setPayments([{ method: 'cash', amount: '', reference: '' }])
-      const [catalog, current] = await Promise.all([
+      const [catalog, current] = await Promise.allSettled([
         loadProducts(user), api<{ shift: Shift | null }>('shift'),
       ])
-      setProducts(catalog.products)
-      setShift(current.shift)
-    })
+      if (catalog.status === 'fulfilled') setProducts(catalog.value.products)
+      if (current.status === 'fulfilled') setShift(current.value.shift)
+      if (catalog.status === 'rejected' || current.status === 'rejected') {
+        const detail = 'La venta se guardó. Recarga la página para actualizar el turno y el inventario.'
+        setError(detail)
+        notify(detail, 'error', 'refresh')
+      }
+    }, 'cart')
   }
 
   function updatePayment(index: number, values: Partial<Payment>) {
@@ -409,7 +433,6 @@ function App() {
     registerMenu.current?.close()
     setQuery('')
     setError('')
-    setNotice('')
     setReceipt(undefined)
     setMovementProduct(undefined)
     setProductForm(undefined)
@@ -440,9 +463,11 @@ function App() {
     setCheckoutQuote(quote)
     setSaleCustomer(null)
     navigate('Caja')
+    notify('Cotización #' + quote.id + ' agregada a la venta.', 'info', 'cart')
   }
 
   function clearQuote() {
+    if (checkoutQuote) notify('Cotización retirada de la venta.', 'info', 'cart')
     setCheckoutQuote(null)
     setCheckout(undefined)
     setPayments([{ method: 'cash', amount: '', reference: '' }])
@@ -525,6 +550,8 @@ function App() {
           <div className="account-user"><span aria-hidden="true">{initials}</span><strong>{user.name}</strong></div>
           <button disabled={busy || attemptFailed} aria-label="Cerrar sesión" title="Cerrar sesión" onClick={() => void perform(async () => {
             setSession(await api<Session>('logout', csrf, {}))
+            clearNotices()
+            notify('Sesión cerrada.', 'info')
             setCart([]); setProducts([]); setShift(null); setClosing(null)
             setPayments([{ method: 'cash', amount: '', reference: '' }]); setReceipt(undefined)
             setOnCredit(false)
@@ -605,7 +632,6 @@ function App() {
           </div>}
         </header>
         {error && <div className="alert" role="alert">{error}</div>}
-        {notice && <div className="notice" role="status">{notice}</div>}
         {page === 'Caja' && <section className="panel shift cashier-shift" aria-labelledby="cashier-shift-title">
           <div className="shift-identity">
             <span className="shift-icon"><Wallet size={21} aria-hidden="true" /></span>
@@ -654,8 +680,12 @@ function App() {
             setShowProductImport(false)
             setCatalogFilter('active')
             setQuery('')
-            setNotice(count === 1 ? 'Se importó 1 producto.' : `Se importaron ${count} productos.`)
-            void refreshProducts().catch(() => setError('La importación se guardó. Recarga la página para actualizar el catálogo.'))
+            notify(count === 1 ? 'Se importó 1 producto.' : `Se importaron ${count} productos.`)
+            void refreshProducts().catch(() => {
+              const detail = 'La importación se guardó. Recarga la página para actualizar el catálogo.'
+              setError(detail)
+              notify(detail, 'error')
+            })
           }} />}
         {page === 'Inventario' && productForm && <FloatingForm title={editingProduct ? 'Editar producto' : 'Registrar producto'} headingRef={productFormHeading}
           busy={busy} error={error} onClose={() => setProductForm(undefined)}>
@@ -834,14 +864,18 @@ function App() {
                         </>
                       ) : <label>Referencia<input required maxLength={80} value={payment.reference}
                         onChange={(event) => updatePayment(index, { reference: event.target.value })} /></label>}
-                      {payments.length > 1 && <button type="button" onClick={() => setPayments((current) =>
-                        current.filter((_, position) => position !== index),
-                      )}>Quitar pago</button>}
+                      {payments.length > 1 && <button type="button" onClick={() => {
+                        setPayments((current) => current.filter((_, position) => position !== index))
+                        notify('Se quitó un pago de la venta.', 'info', 'payment')
+                      }}>Quitar pago</button>}
                     </div>
                   )
                 })}
                 <button className="another-payment" type="button" disabled={payments.length >= 8}
-                  onClick={() => setPayments((current) => [...current, { method: 'cash', amount: '', reference: '' }])}>
+                  onClick={() => {
+                    setPayments((current) => [...current, { method: 'cash', amount: '', reference: '' }])
+                    notify('Pago adicional agregado.', 'info', 'payment')
+                  }}>
                   <Plus size={16} aria-hidden="true" />Agregar otro pago
                 </button>
               </fieldset>}
@@ -917,7 +951,7 @@ function App() {
             </li>)}</ul>
           </section>}
           <div className="receipt-actions">
-            {(!showReturns || page !== 'Ventas') && <button type="button" onClick={() => window.print()}>
+            {(!showReturns || page !== 'Ventas') && <button type="button" onClick={() => { notify('Impresión solicitada.', 'info', 'print'); window.print() }}>
               <Printer size={15} aria-hidden="true" />Imprimir ticket
             </button>}
             {page === 'Ventas' && <button aria-expanded={showReturns} aria-controls={showReturns ? 'sale-return-panel' : undefined}

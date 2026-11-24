@@ -1,3 +1,4 @@
+import { useToast } from './toast-context'
 import { useState, type FormEvent } from 'react'
 import { api, message } from './api'
 
@@ -6,6 +7,7 @@ export type RecoveryLink = { userId: string; token: string }
 export function PasswordRecoveryForm({ recovery, csrf, sessionError, onReturn }: {
   recovery: RecoveryLink; csrf?: string; sessionError: string; onReturn: () => void
 }) {
+  const { notify } = useToast()
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
   const [complete, setComplete] = useState(false)
@@ -21,7 +23,12 @@ export function PasswordRecoveryForm({ recovery, csrf, sessionError, onReturn }:
     try {
       await api(`password/recovery/${recovery.userId}/`, csrf, { token: recovery.token, password })
       setComplete(true)
-    } catch (failure) { setError(message(failure)) }
+      notify('Contraseña actualizada.')
+    } catch (failure) {
+      const detail = message(failure)
+      setError(detail)
+      notify(detail, 'error')
+    }
     finally { setBusy(false) }
   }
 
