@@ -8,6 +8,7 @@ const date = new Intl.DateTimeFormat('es-DO', {
 })
 type Item = { id: number; name: string; quantity: number; returned: number; unit_price: string; tax: string }
 type Availability = {
+  credit_balance: string | null
   items: Item[]
   payments: { id: number; method: keyof typeof methods; pending: boolean; original_reference: string; remaining: string; voidable: string }[]
   history: { id: number; reason: string; total: string; created_at: string; operator: string; shift_id: number }[]
@@ -20,6 +21,7 @@ type Submission = {
   payments: { payment_id: number; amount: string; reference: string; voided?: boolean }[]
 }
 type ReturnDocument = Availability['history'][number] & {
+  credit_reduction: string
   sale_id: number; customer_name: string; subtotal: string; tax: string
   lines: { name: string; quantity: number; unit_price: string; restock: boolean }[]
   payments: { amount: string; reference: string; method: keyof typeof methods; voided: boolean }[]
@@ -59,6 +61,8 @@ export function SaleReturns({ saleId, canReturn, hasShift, csrf, onSaved }: {
   const total = data?.items.reduce((sum, item) => sum + returnTotal(item, lines[item.id]?.quantity ?? 0), 0) ?? 0
   const refundTotal = eligible.reduce((sum, payment) => sum + cents(allocations[payment.id]?.amount ?? ''), 0)
   const allocated = refundTotal + voidedTotal
+  const credit = data?.credit_balance != null
+  const availableCredit = cents(data?.credit_balance ?? '0')
   const hasRemainingItems = data?.items.some((item) => item.quantity > item.returned)
   const isVoidDocument = document?.payments.some((payment) => payment.voided)
 
@@ -168,7 +172,7 @@ export function SaleReturns({ saleId, canReturn, hasShift, csrf, onSaved }: {
                 : <button type="button" disabled={busy} onClick={prepareVoid}>Preparar anulación total</button>}
             </div>
           )}
-          {hasShift && (eligible.length > 0 || voidPending) && <form onSubmit={submit}>
+          {hasShift && (credit || eligible.length > 0 || voidPending) && <form onSubmit={submit}>
             <fieldset disabled={busy || Boolean(retry)}>
               <div className="table-wrap"><table>
                 <thead><tr><th>Producto</th><th className="number">Disponible para devolver</th>
@@ -210,9 +214,11 @@ export function SaleReturns({ saleId, canReturn, hasShift, csrf, onSaved }: {
                 </div>
               })}
               {voidPending && <p>Saldo pendiente a anular <strong>{money(voidedTotal)}</strong></p>}
-              <p>Reembolso a registrar <strong>{money(refundTotal)}</strong></p>
+              {credit ? <p>Saldo del crédito que puede reducirse <strong>{money(availableCredit)}</strong>
+                {total > availableCredit && <small> · La diferencia requiere devolver abonos ya cobrados.</small>}</p>
+                : <p>Reembolso a registrar <strong>{money(refundTotal)}</strong></p>}
             </fieldset>
-            <button className="primary" disabled={busy || !hasShift || (!retry && (total <= 0 || total !== allocated))}>
+            <button className="primary" disabled={busy || !hasShift || (!retry && (total <= 0 || (credit ? total > availableCredit : total !== allocated)))}>
               {retry ? 'Reintentar la misma operación' : voidPending ? 'Anular venta' : 'Registrar devolución'}
             </button>
           </form>}
@@ -244,6 +250,7 @@ export function SaleReturns({ saleId, canReturn, hasShift, csrf, onSaved }: {
       ))}</ul>
       <p>Subtotal {money(cents(document.subtotal))} · ITBIS reversado {money(cents(document.tax))}</p>
       <strong>{isVoidDocument ? 'Total de la anulación' : 'Total devuelto'} {money(cents(document.total))}</strong>
+      {cents(document.credit_reduction) > 0 && <p>Reducción del saldo a crédito {money(cents(document.credit_reduction))}</p>}
       <ul className="ticket-payments">{document.payments.map((payment, index) => (
         <li key={index}>{methods[payment.method]} · {money(cents(payment.amount))}
           {payment.voided && <small>Pendiente anulado sin reembolso</small>}

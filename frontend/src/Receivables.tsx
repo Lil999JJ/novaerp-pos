@@ -1,0 +1,137 @@
+import { useEffect, useState, type FormEvent } from 'react'
+import { api, ApiError, message } from './api'
+import { methods } from './payments'
+
+const path = 'receivables/'
+const statuses = { pending: 'Pendiente', overdue: 'Vencida', settled: 'Saldada' }
+const currency = new Intl.NumberFormat('es-DO', { style: 'currency', currency: 'DOP' })
+const day = new Intl.DateTimeFormat('es-DO', { dateStyle: 'medium', timeZone: 'UTC' })
+const amount = (value: string) => currency.format(Number(value))
+const formatDay = (value: string) => day.format(new Date(value))
+
+type Entry = {
+  id: number; sale_id: number; customer: string; due_on: string
+  amount: string; paid: string; credited: string; balance: string; status: keyof typeof statuses
+}
+type Collection = { request_id: string; amount: string; method: string; reference: string; paid_on: string }
+type Detail = Entry & { payments: (Omit<Collection, 'request_id' | 'method'> & {
+  id: number; shift_id: number | null; method: keyof typeof methods; operator: string
+})[] }
+type Results = { accounts: Entry[]; has_next: boolean; today: string }
+
+export function Receivables({ csrf, canCollect, canCollectCash, onCollected }: {
+  csrf?: string; canCollect: boolean; canCollectCash: boolean; onCollected: () => Promise<void>
+}) {
+  const [query, setQuery] = useState({ q: '', status: 'all', page: 1 })
+  const [results, setResults] = useState<Results>()
+  const [detail, setDetail] = useState<Detail>()
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  const [notice, setNotice] = useState('')
+  const [attempt, setAttempt] = useState<Collection>()
+  const [formVersion, setFormVersion] = useState(0)
+
+  useEffect(() => {
+    let active = true
+    const params = new URLSearchParams({ ...query, page: String(query.page) })
+    void api<Results>(path + '?' + params).then((data) => { if (active) setResults(data) })
+      .catch((failure) => { if (active) setError(message(failure)) })
+    return () => { active = false }
+  }, [query])
+
+  async function act(work: () => Promise<void>) {
+    setBusy(true); setError(''); setNotice('')
+    try { await work() } catch (failure) { setError(message(failure)) } finally { setBusy(false) }
+  }
+
+  async function openDetail(id: number) {
+    setDetail((await api<{ account: Detail }>(`${path}${id}/`)).account)
+  }
+
+  function collect(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    if (!detail || busy) return
+    const fields = Object.fromEntries(new FormData(event.currentTarget))
+    const payload = attempt ?? {
+      request_id: crypto.randomUUID(), amount: String(fields.amount), method: String(fields.method),
+      reference: String(fields.reference), paid_on: String(fields.paid_on),
+    }
+    void act(async () => {
+      try { await api(`${path}${detail.id}/`, csrf, payload) }
+      catch (failure) {
+        if (!(failure instanceof ApiError) || failure.status >= 500 || attempt) setAttempt(payload)
+        throw failure
+      }
+      setAttempt(undefined)
+      setFormVersion((version) => version + 1)
+      setNotice('Cobro registrado.')
+      setQuery({ ...query })
+      await Promise.all([openDetail(detail.id), onCollected()])
+    })
+  }
+
+  return <>
+    {error && <p className="alert" role="alert">{error}</p>}
+    {notice && <p className="notice" role="status">{notice}</p>}
+    {detail && <section className="panel">
+      <header className="section-actions">
+        <div><h2>{detail.customer}</h2><p>Venta #{detail.sale_id} · {statuses[detail.status]} · Vence {formatDay(detail.due_on)}</p></div>
+        <button type="button" disabled={busy || Boolean(attempt)} onClick={() => setDetail(undefined)}>Cerrar detalle</button>
+      </header>
+      <dl className="closing-totals">
+        <div><dt>Crédito original</dt><dd>{amount(detail.amount)}</dd></div>
+        <div><dt>Cobrado</dt><dd>{amount(detail.paid)}</dd></div>
+        <div><dt>Reducciones por devoluciones</dt><dd>{amount(detail.credited)}</dd></div>
+        <div><dt>Saldo por cobrar</dt><dd>{amount(detail.balance)}</dd></div>
+      </dl>
+      {canCollect && detail.status !== 'settled' && <form className="finance-filters" key={`${detail.id}:${formVersion}`} onSubmit={collect}>
+        <label>Fecha del cobro<input name="paid_on" type="date" max={results?.today} required
+          defaultValue={attempt?.paid_on ?? results?.today} disabled={Boolean(attempt)} /></label>
+        <label>Importe cobrado (RD$)<input name="amount" type="number" min="0.01" max={detail.balance} step="0.01" required
+          defaultValue={attempt?.amount} disabled={Boolean(attempt)} /></label>
+        <label>Método<select name="method" defaultValue={attempt?.method ?? 'transfer'} disabled={Boolean(attempt)}>
+          {Object.entries(methods).map(([value, label]) => (value !== 'cash' || canCollectCash || attempt?.method === 'cash') &&
+            <option key={value} value={value}>{label}</option>)}
+        </select></label>
+        <label>Referencia del cobro<input name="reference" maxLength={80} defaultValue={attempt?.reference} disabled={Boolean(attempt)} /></label>
+        <button className="primary" disabled={busy}>{attempt ? 'Reintentar el mismo cobro' : 'Registrar cobro'}</button>
+      </form>}
+      {detail.payments.length ? <div className="table-wrap"><table>
+        <caption>Historial de cobros</caption>
+        <thead><tr><th>Fecha</th><th>Método</th><th>Referencia</th><th>Usuario</th><th className="number">Importe</th></tr></thead>
+        <tbody>{detail.payments.map((payment) => <tr key={payment.id}>
+          <td>{formatDay(payment.paid_on)}</td><td>{methods[payment.method]}{payment.shift_id && <small>Turno #{payment.shift_id}</small>}</td>
+          <td>{payment.reference || '—'}</td><td>{payment.operator}</td><td className="number">{amount(payment.amount)}</td>
+        </tr>)}</tbody>
+      </table></div> : <p className="empty">Todavía no hay cobros registrados.</p>}
+    </section>}
+    <section className="panel">
+      <h2>Ventas a crédito</h2>
+      <form className="finance-filters" onSubmit={(event) => {
+        event.preventDefault()
+        const form = new FormData(event.currentTarget)
+        setError(''); setQuery({ q: String(form.get('q')), status: String(form.get('status')), page: 1 })
+      }}>
+        <label>Cliente o número de venta<input name="q" type="search" maxLength={140} /></label>
+        <label>Estado<select name="status"><option value="all">Todas</option>
+          {Object.entries(statuses).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+        </select></label>
+        <button type="submit" disabled={busy}>Consultar</button>
+      </form>
+      {!results ? !error && <p className="empty" role="status">Cargando cuentas…</p>
+        : results.accounts.length ? <div className="table-wrap"><table>
+          <thead><tr><th>Cliente</th><th>Venta</th><th>Vencimiento</th><th>Estado</th><th className="number">Saldo</th><th aria-label="Acciones" /></tr></thead>
+          <tbody>{results.accounts.map((row) => <tr key={row.id}>
+            <td>{row.customer}</td><td>#{row.sale_id}</td><td>{formatDay(row.due_on)}</td><td>{statuses[row.status]}</td>
+            <td className="number">{amount(row.balance)}</td><td><button type="button" disabled={busy || Boolean(attempt)}
+              aria-label={'Ver crédito de venta ' + row.sale_id} onClick={() => void act(() => openDetail(row.id))}>Ver crédito</button></td>
+          </tr>)}</tbody>
+        </table></div> : <p className="empty">No hay cuentas para estos filtros.</p>}
+      {(query.page > 1 || results?.has_next) && <nav className="document-actions" aria-label="Páginas de cuentas por cobrar">
+        <button type="button" disabled={busy || query.page === 1} onClick={() => setQuery({ ...query, page: query.page - 1 })}>Anterior</button>
+        <span>Página {query.page}</span>
+        <button type="button" disabled={busy || !results?.has_next} onClick={() => setQuery({ ...query, page: query.page + 1 })}>Siguiente</button>
+      </nav>}
+    </section>
+  </>
+}

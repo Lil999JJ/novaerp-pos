@@ -136,6 +136,6 @@ class FinanceTests(TestCase):
         self.assertIn("attachment", csv_response["Content-Disposition"])
         rows = list(csv.reader(StringIO(csv_response.content.decode("utf-8-sig"))))
         self.assertEqual(rows[1], [
-            "2025-05-10", "1", "100.00", "18.00", "118.00", "50.00", "68.00", "0.00", "0.00", "118.00", "0.00",
+            "2025-05-10", "1", "100.00", "18.00", "118.00", "50.00", "68.00", "0.00", "0.00", "118.00", "0.00", "0.00",
         ])
         self.assertEqual(self.client.get("/api/reports/sales/", {"start": "1900-01-01"}).status_code, 400)

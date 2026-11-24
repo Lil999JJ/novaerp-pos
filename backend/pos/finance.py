@@ -3,7 +3,7 @@ import unicodedata
 from datetime import date, datetime, time, timedelta
 
 from django.db import IntegrityError, transaction
-from django.db.models import Count, DecimalField, Exists, F, Q, Subquery, Sum, Value
+from django.db.models import Case, Count, DecimalField, Exists, F, Q, Subquery, Sum, Value, When
 from django.db.models.functions import TruncDate
 from django.http import HttpResponse, JsonResponse
 from django.utils import timezone
@@ -101,7 +101,8 @@ def report_rows(start, end):
     columns = ("date", "kind", "pay_method", "pay_pending", "entries", "net", "itbis", "amount")
     sales = Sale.objects.filter(created_at__gte=window[0], created_at__lt=window[1]).annotate(
         date=TruncDate("created_at", tzinfo=local_zone),
-        kind=Value("sale"), pay_method=Value(""), pay_pending=Value(False),
+        kind=Case(When(receivable__isnull=False, then=Value("credit")), default=Value("sale")),
+        pay_method=Value(""), pay_pending=Value(False),
     ).values("date", "kind", "pay_method", "pay_pending").annotate(
         entries=Count("id"), net=Sum("subtotal"), itbis=Sum("tax"), amount=Sum("total"),
     ).values_list(*columns)
@@ -141,11 +142,16 @@ def report_rows(start, end):
         row = daily.setdefault(day, {
             "date": day, "count": 0, "subtotal": ZERO, "tax": ZERO, "total": ZERO,
             "confirmed": ZERO, "pending": ZERO, "refunded": ZERO, "voided": ZERO, "refunded_tax": ZERO,
-            "returned_total": ZERO,
+            "returned_total": ZERO, "credit_sales": ZERO,
             "return_count": 0,
         })
-        if kind == "sale":
-            row.update(count=count, subtotal=net, tax=tax, total=amount)
+        if kind in ("sale", "credit"):
+            row["count"] += count
+            row["subtotal"] += net
+            row["tax"] += tax
+            row["total"] += amount
+            if kind == "credit":
+                row["credit_sales"] += amount
         elif kind == "return":
             row.update(return_count=count, returned_total=amount, refunded_tax=tax)
         elif kind == "refund":
@@ -181,13 +187,13 @@ def sales_report(request):
         writer = csv.writer(response)
         writer.writerow((
             "Fecha", "Ventas", "Subtotal", "ITBIS", "Total", "Confirmado", "Pendiente",
-            "Reembolsado", "ITBIS reversado", "Ventas netas", "Anulado sin reembolso",
+            "Reembolsado", "ITBIS reversado", "Ventas netas", "Anulado sin reembolso", "Ventas a crédito",
         ))
         for day in days:
             writer.writerow([
                 day["date"], day["count"],
                 *(f"{day[key]:.2f}" for key in (
-                    "subtotal", "tax", "total", "confirmed", "pending", "refunded", "refunded_tax", "net_sales", "voided",
+                    "subtotal", "tax", "total", "confirmed", "pending", "refunded", "refunded_tax", "net_sales", "voided", "credit_sales",
                 )),
             ])
         return response
@@ -197,7 +203,7 @@ def sales_report(request):
             "count": sum(day["count"] for day in days),
             "return_count": sum(day["return_count"] for day in days),
             **{key: sum((day[key] for day in days), ZERO) for key in (
-                "subtotal", "tax", "total", "confirmed", "pending", "refunded", "refunded_tax", "net_sales", "voided",
+                "subtotal", "tax", "total", "confirmed", "pending", "refunded", "refunded_tax", "net_sales", "voided", "credit_sales",
             )},
         },
     })

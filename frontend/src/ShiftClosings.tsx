@@ -9,7 +9,7 @@ export type Shift = {
   opening_cash: string; expected_cash: string; counted_cash: string | null; difference: string | null
   sale_count: number; sales_total: string
   refunded_total: string; refunded_cash: string; voided_total: string
-  cash_in: string; cash_out: string; cash_movements: CashMovement[]
+  cash_in: string; cash_out: string; cash_collections: string; cash_movements: CashMovement[]
   payment_totals: { method: keyof typeof methods; confirmed: string; pending: string; refunded: string; voided: string }[]
 }
 
@@ -52,6 +52,7 @@ export function ShiftClosingDocument({ closing, cashier, onClose }: {
         <div><dt>Anulado sin reembolso</dt><dd>{amount(closing.voided_total)}</dd></div>
         <div><dt>Fondo inicial</dt><dd>{amount(closing.opening_cash)}</dd></div>
         <div><dt>Entradas de efectivo</dt><dd>{amount(closing.cash_in)}</dd></div>
+        <div><dt>Cobros de crédito en efectivo</dt><dd>{amount(closing.cash_collections)}</dd></div>
         <div><dt>Salidas de efectivo</dt><dd>{amount(closing.cash_out)}</dd></div>
         <div><dt>Efectivo esperado</dt><dd>{amount(closing.expected_cash)}</dd></div>
         <div><dt>Efectivo contado</dt><dd>{amount(closing.counted_cash)}</dd></div>

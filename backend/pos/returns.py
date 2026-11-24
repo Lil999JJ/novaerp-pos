@@ -9,7 +9,8 @@ from django.db.models import F, Sum
 from django.http import JsonResponse
 
 from .audit import record_audit
-from .models import AuditEvent, Payment, Product, ReturnLine, ReturnPayment, Sale, SaleReturn, Shift, StockMovement
+from .ledger import format_cents, receivable_balance
+from .models import AuditEvent, CustomerReceivable, Payment, Product, ReturnLine, ReturnPayment, Sale, SaleReturn, Shift, StockMovement
 from .views import CENT, ZERO, body, endpoint, error, money, object_id, sales_visible_to, string
 
 
@@ -34,6 +35,7 @@ def available_for_return(sale):
         operator=F("created_by__username"),
     )[:50]
     return {
+        "credit_balance": format_cents(receivable_balance(sale.receivable)) if hasattr(sale, "receivable") else None,
         "items": [{
             "id": line.id, "name": line.name, "quantity": line.quantity,
             "returned": returned.get(line.id, 0), "unit_price": line.unit_price, "tax": line.tax,
@@ -63,7 +65,7 @@ def return_items(rows):
 
 
 def refund_payments(rows):
-    if not isinstance(rows, list) or not 1 <= len(rows) <= 8:
+    if not isinstance(rows, list) or len(rows) > 8:
         raise ValueError("Reembolsos inválidos")
     result = {}
     for row in rows:
@@ -99,6 +101,7 @@ def return_detail(request, sale_id, return_id):
         "created_at": refund.created_at, "operator": refund.created_by.get_username(),
         "customer_name": refund.sale.customer_name, "reason": refund.reason,
         "subtotal": refund.subtotal, "tax": refund.tax, "total": refund.total,
+        "credit_reduction": format_cents(refund.credit_cents),
         "lines": list(refund.lines.order_by("id").values(
             "quantity", "tax", "restock", name=F("original__name"), unit_price=F("original__unit_price"),
         )),
@@ -149,6 +152,9 @@ def sale_returns(request, sale_id):
         sale = Sale.objects.select_for_update().filter(pk=sale_id).first()
         if sale is None:
             return error("No encontramos la venta.", 404)
+        credit = CustomerReceivable.objects.select_for_update().filter(sale=sale).first()
+        if credit and payments:
+            return error("La devolución se aplica al saldo del crédito.")
         returned, refunded = return_availability(sale)
         originals = {line.id: line for line in sale.lines.filter(pk__in=items)}
         if len(originals) != len(items):
@@ -188,7 +194,10 @@ def sale_returns(request, sale_id):
             if any(items.get(line.id, (0, False))[0] + returned.get(line.id, 0) != line.quantity
                    for line in sale.lines.all()):
                 return error("Para anular un pago pendiente, devuelve todas las unidades que queden en la venta.", 409)
-        if sum(amount for amount, _, _ in payments.values()) != total:
+        credit_cents = int(total * 100) if credit else 0
+        if credit and credit_cents > receivable_balance(credit):
+            return error("La devolución supera el saldo del crédito y requiere un reembolso de los abonos.", 409)
+        if not credit and sum(amount for amount, _, _ in payments.values()) != total:
             return error(f"Los reembolsos y anulaciones deben sumar RD$ {total}.")
 
         restocked = {}
@@ -204,6 +213,7 @@ def sale_returns(request, sale_id):
                 refund = SaleReturn.objects.create(
                     sale=sale, shift=shift, created_by=request.user, reason=reason,
                     reference=reference, fingerprint=fingerprint, subtotal=subtotal, tax=tax, total=total,
+                    credit_cents=credit_cents,
                 )
                 ReturnPayment.objects.bulk_create([
                     ReturnPayment(

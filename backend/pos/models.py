@@ -39,6 +39,8 @@ class AuditEvent(models.Model):
         STOCK_ADJUSTED = "stock_adjusted", "Ajuste de existencias aplicado"
         PAYABLE_CREATED = "payable_created", "Cuenta por pagar registrada"
         PAYABLE_PAYMENT = "payable_payment", "Abono a proveedor registrado"
+        CREDIT_SALE = "credit_sale", "Venta a crédito registrada"
+        RECEIVABLE_PAYMENT = "receivable_payment", "Abono de cliente registrado"
 
     occurred_at = models.DateTimeField(auto_now_add=True, db_index=True)
     action = models.CharField(max_length=24, choices=Action.choices)
@@ -206,6 +208,7 @@ class PaymentReconciliation(models.Model):
 
 
 class SaleReturn(models.Model):
+    credit_cents = models.PositiveBigIntegerField(default=0)
     sale = models.ForeignKey(Sale, related_name="returns", on_delete=models.PROTECT)
     shift = models.ForeignKey(Shift, on_delete=models.PROTECT)
     created_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT)
@@ -216,6 +219,35 @@ class SaleReturn(models.Model):
     subtotal = models.DecimalField(max_digits=12, decimal_places=2)
     tax = models.DecimalField(max_digits=12, decimal_places=2)
     total = models.DecimalField(max_digits=12, decimal_places=2)
+
+
+class CustomerReceivable(models.Model):
+    sale = models.OneToOneField(Sale, on_delete=models.PROTECT, related_name="receivable")
+    amount_cents = models.PositiveBigIntegerField()
+    due_on = models.DateField(db_index=True)
+
+    class Meta:
+        constraints = [models.CheckConstraint(condition=Q(amount_cents__gt=0), name="positive_customer_receivable")]
+
+
+class CustomerReceivablePayment(models.Model):
+    receivable = models.ForeignKey(CustomerReceivable, on_delete=models.PROTECT, related_name="payments", db_index=False)
+    shift = models.ForeignKey(Shift, null=True, on_delete=models.PROTECT, related_name="customer_collections")
+    request_id = models.UUIDField(editable=False)
+    amount_cents = models.PositiveBigIntegerField()
+    method = models.CharField(max_length=12, choices=Payment.Method.choices)
+    reference = models.CharField(max_length=80, blank=True)
+    paid_on = models.DateField()
+    recorded_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        constraints = [
+            models.CheckConstraint(condition=Q(amount_cents__gt=0), name="positive_customer_collection"),
+            models.CheckConstraint(condition=Q(method="cash", shift__isnull=False) | (~Q(method="cash") & Q(shift__isnull=True)),
+                                   name="cash_collection_requires_shift"),
+            models.UniqueConstraint(fields=["receivable", "request_id"], name="unique_customer_payment_request"),
+        ]
 
 
 class ReturnLine(models.Model):

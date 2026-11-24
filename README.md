@@ -138,6 +138,19 @@ con su fecha, método y referencia para calcular el saldo de la factura. Auditor
 puede consultar las cuentas y sus abonos. Ejecuta `setup_roles` después de migrar
 para habilitar los nuevos permisos en una base existente.
 
+## Cuentas por cobrar
+
+En **Caja**, Supervisión puede registrar una venta a crédito por el total con un
+cliente y una fecha de vencimiento. En **Finanzas → Cuentas por cobrar** puede
+consultarse el saldo y registrarse abonos. Los cobros en efectivo requieren un
+turno abierto y se incluyen en su cierre. Finanzas puede registrar medios sin
+efectivo. Auditoría dispone de acceso de lectura. Ejecuta `setup_roles` después
+de migrar una base existente.
+
+Las devoluciones a crédito reducen el saldo y se registran en el comprobante.
+Cuando el importe a devolver supera el saldo, queda por incorporar el reembolso
+de abonos ya cobrados.
+
 ## Despliegue
 
 La arquitectura prevista usa Cloudflare Pages para React, Render para Django

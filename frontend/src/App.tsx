@@ -19,6 +19,7 @@ import { PasswordRecoveryForm, type RecoveryLink } from './PasswordRecovery'
 import { AdminMfaSettings } from './AdminMfaSettings'
 import { AuditLog } from './AuditLog'
 import { Payables } from './Payables'
+import { Receivables } from './Receivables'
 import { ShiftClosingDocument, ShiftClosingsPage, type Shift } from './ShiftClosings'
 import { cashDirections, methods } from './payments'
 import './App.css'
@@ -34,6 +35,7 @@ type User = {
   view_stock_counts: boolean; add_stock_count: boolean; review_stock_count: boolean
   return_sales: boolean
   view_payables: boolean; add_payable: boolean; add_payable_payment: boolean
+  view_receivables: boolean; add_receivable_payment: boolean; sell_on_credit: boolean
 }
 type Session = { user: User | null; csrf: string; mfa_required?: boolean }
 type Product = { id: number; sku: string; name: string; barcode: string | null; price: string; tax_rate: string; stock: number; active: boolean }
@@ -43,21 +45,24 @@ type CartLine = { product: Product; quantity: number }
 type SaleSummary = { id: number; total: string; created_at: string }
 type Payment = { method: keyof typeof methods; amount: string; reference: string; cash_received?: string }
 type Receipt = SaleSummary & {
+  credit_due_on: string | null
   subtotal: string; tax: string; customer_name: string; quote_id: number | null
   lines: { name: string; quantity: number; unit_price: string }[]
   payments: (Omit<Payment, 'cash_received'> & {
     pending: boolean; voided: boolean; cash_received: string | null; cash_change: string | null
   })[]
 }
-type Page = 'Caja' | 'Inventario' | 'Ventas' | 'Clientes' | 'Cotizaciones' | 'Compras' | 'Proveedores' | 'Conciliación' | 'Reportes' | 'Cierres de caja' | 'Reporte de inventario' | 'Usuarios' | 'Mi seguridad' | 'Bitácora' | 'Cuentas por pagar'
+type Page = 'Caja' | 'Inventario' | 'Ventas' | 'Clientes' | 'Cotizaciones' | 'Compras' | 'Proveedores' | 'Conciliación' | 'Reportes' | 'Cierres de caja' | 'Reporte de inventario' | 'Usuarios' | 'Mi seguridad' | 'Bitácora' | 'Cuentas por pagar' | 'Cuentas por cobrar'
 type Checkout = {
   reference: string; payments: Payment[]; quote_id?: number; customer_id?: number
+  credit_due_on?: string
   items?: { product: number; quantity: number }[]
 }
 
 const paymentIcons = { cash: Banknote, card: CreditCard, deposit: Landmark, transfer: Wallet }
 const currency = new Intl.NumberFormat('es-DO', { style: 'currency', currency: 'DOP' })
 const date = new Intl.DateTimeFormat('es-DO', { dateStyle: 'medium', timeStyle: 'short', timeZone: 'America/Santo_Domingo' })
+const dateOnly = new Intl.DateTimeFormat('es-DO', { dateStyle: 'medium', timeZone: 'UTC' })
 const formatAmount = (amount: string) => currency.format(Number(amount))
 
 const api = <T,>(path: string, csrf?: string, payload?: unknown) => request<T>(path + '/', csrf, payload)
@@ -81,6 +86,7 @@ function App() {
   const [cart, setCart] = useState<CartLine[]>([])
   const [query, setQuery] = useState('')
   const [payments, setPayments] = useState<Payment[]>([{ method: 'cash', amount: '', reference: '' }])
+  const [onCredit, setOnCredit] = useState(false)
   const [checkout, setCheckout] = useState<Checkout>()
   const [saleCustomer, setSaleCustomer] = useState<Customer | null>(null)
   const [checkoutQuote, setCheckoutQuote] = useState<Quote | null>(null)
@@ -312,14 +318,18 @@ function App() {
     setCatalogState('ready')
   }
 
-  function registerSale() {
+  function registerSale(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    const creditDue = new FormData(event.currentTarget).get('credit_due_on')
+    if (onCredit && !checkout && typeof creditDue !== 'string') return
     const submission = checkout ?? {
       reference: crypto.randomUUID(),
       ...(checkoutQuote ? { quote_id: checkoutQuote.id } : {
         items: cart.map(({ product, quantity }) => ({ product: product.id, quantity })),
         customer_id: saleCustomer?.id,
       }),
-      payments: payments.map((payment, index) => ({
+      credit_due_on: onCredit && typeof creditDue === 'string' ? creditDue : undefined,
+      payments: onCredit ? [] : payments.map((payment, index) => ({
         ...payment, amount: payment.amount || (index === 0 && payments.length === 1 ? total.toFixed(2) : ''),
         cash_received: payment.method === 'cash' ? payment.cash_received || undefined : undefined,
       })),
@@ -343,6 +353,7 @@ function App() {
       setCart([])
       setSaleCustomer(null)
       setCheckoutQuote(null)
+      setOnCredit(false)
       setPayments([{ method: 'cash', amount: '', reference: '' }])
       const [catalog, current] = await Promise.all([
         loadProducts(user), api<{ shift: Shift | null }>('shift'),
@@ -442,6 +453,7 @@ function App() {
     ] },
     { title: 'Finanzas', items: [
       { label: 'Cuentas por pagar', icon: FileText, visible: user.view_payables },
+      { label: 'Cuentas por cobrar', icon: FileText, visible: user.view_receivables },
       { label: 'Conciliación', icon: Landmark, visible: user.view_reconciliation },
       { label: 'Cierres de caja', icon: Wallet, visible: user.view_shift_closings },
       { label: 'Reportes', icon: ChartNoAxesCombined, visible: user.view_sales },
@@ -481,6 +493,7 @@ function App() {
             setSession(await api<Session>('logout', csrf, {}))
             setCart([]); setProducts([]); setShift(null); setClosing(null)
             setPayments([{ method: 'cash', amount: '', reference: '' }]); setReceipt(undefined)
+            setOnCredit(false)
             setCheckout(undefined); setQuery('')
             setSaleCustomer(null); setCheckoutQuote(null)
             setMovementProduct(undefined)
@@ -575,6 +588,10 @@ function App() {
         {page === 'Compras' && <PurchasesPage csrf={csrf} products={activeProducts}
           canCreate={user.add_purchase} canReceive={user.receive_purchase} onStockChange={refreshProducts} />}
         {page === 'Cuentas por pagar' && user.view_payables && <Payables csrf={csrf} canCreate={user.add_payable} canPay={user.add_payable_payment} />}
+        {page === 'Cuentas por cobrar' && user.view_receivables && <Receivables csrf={csrf}
+          canCollect={user.add_receivable_payment} canCollectCash={user.sell && Boolean(shift)} onCollected={async () => {
+            if (user.sell) setShift((await api<ShiftStatus>('shift')).shift)
+          }} />}
         {page === 'Conciliación' && <ReconciliationPage csrf={csrf} canConfirm={user.confirm_payment} />}
         {page === 'Cierres de caja' && user.view_shift_closings && <ShiftClosingsPage />}
         {page === 'Reportes' && <SalesReportPage />}
@@ -667,8 +684,15 @@ function App() {
               <div><dt>ITBIS</dt><dd>{formatAmount(checkoutQuote?.tax ?? String(taxes / 100))}</dd></div>
               <div className="total"><dt>Total</dt><dd>{currency.format(total)}</dd></div>
             </dl>
-            {hasItems && <form onSubmit={(event) => { event.preventDefault(); registerSale() }}>
-              <fieldset disabled={busy || attemptFailed}>
+            {hasItems && <form onSubmit={registerSale}>
+              {user.sell_on_credit && <fieldset disabled={busy || attemptFailed}>
+                <label><input type="checkbox" className="check-input" checked={onCredit} onChange={(event) => setOnCredit(event.target.checked)} /> Vender a crédito</label>
+                {onCredit && <>
+                  <label>Vencimiento del crédito<input name="credit_due_on" type="date" required /></label>
+                  {!saleCustomer && !checkoutQuote && <p>Selecciona el cliente que quedará a cargo del saldo.</p>}
+                </>}
+              </fieldset>}
+              {!onCredit && <fieldset disabled={busy || attemptFailed}>
                 <legend>Medios de pago</legend>
                 {payments.length === 1 && <div className="tender-picker" role="group" aria-label="Método de pago">
                   {Object.entries(methods).map(([key, text]) => {
@@ -711,9 +735,9 @@ function App() {
                   )
                 })}
                 <button type="button" disabled={payments.length >= 8} onClick={() => setPayments((current) => [...current, { method: 'cash', amount: '', reference: '' }])}>Agregar otro pago</button>
-              </fieldset>
-              <button className="primary charge" disabled={busy || !shift}>
-                <CreditCard size={18} aria-hidden="true" />{attemptFailed ? 'Reintentar el mismo cobro' : 'Registrar cobro'}
+              </fieldset>}
+              <button className="primary charge" disabled={busy || !shift || (onCredit && !saleCustomer && !checkoutQuote)}>
+                <CreditCard size={18} aria-hidden="true" />{attemptFailed ? 'Reintentar la misma venta' : onCredit ? 'Registrar venta a crédito' : 'Registrar cobro'}
               </button>
               {attemptFailed && <button type="button" disabled={busy} onClick={() => { setAttemptFailed(false); setCart([]); setSaleCustomer(null); clearQuote(); navigate('Ventas') }}>Revisar ventas antes de iniciar otro cobro</button>}
             </form>}
@@ -735,6 +759,7 @@ function App() {
           {receipt.lines.map((line, index) => <p key={index}>{line.quantity} × {line.name} · {currency.format(Number(line.unit_price))}</p>)}
           <p>Subtotal {formatAmount(receipt.subtotal)} · ITBIS {formatAmount(receipt.tax)}</p>
           <strong>Total {formatAmount(receipt.total)}</strong>
+          {receipt.credit_due_on && <p>Venta a crédito · Vence {dateOnly.format(new Date(receipt.credit_due_on))}</p>}
           <ul className="ticket-payments">{receipt.payments.map((payment, index) => (
             <li key={index}>
               {methods[payment.method]} · {formatAmount(payment.amount)}

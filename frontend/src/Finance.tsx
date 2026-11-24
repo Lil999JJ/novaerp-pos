@@ -20,6 +20,7 @@ type BankPayment = {
 }
 type Range = { start: string; end: string }
 type Totals = {
+  credit_sales: string
   count: number; subtotal: string; tax: string; total: string; confirmed: string; pending: string
   refunded: string; voided: string; refunded_tax: string; net_sales: string; return_count: number
 }
@@ -192,6 +193,7 @@ export function SalesReportPage() {
         <dl className="closing-totals">
           <div><dt>Ventas registradas</dt><dd>{report.totals.count}</dd></div>
           <div><dt>Total vendido</dt><dd>{formatAmount(report.totals.total)}</dd></div>
+          <div><dt>Ventas a crédito</dt><dd>{formatAmount(report.totals.credit_sales)}</dd></div>
           <div><dt>Importe reembolsado</dt><dd>{formatAmount(report.totals.refunded)}</dd></div>
           <div><dt>Anulado sin reembolso</dt><dd>{formatAmount(report.totals.voided)}</dd></div>
           <div><dt>Ventas netas</dt><dd>{formatAmount(report.totals.net_sales)}</dd></div>

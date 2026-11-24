@@ -19,8 +19,13 @@ from django.http import JsonResponse
 from django.middleware.csrf import get_token
 from django.utils import timezone
 
+from .audit import record_audit
+from .ledger import sum_cents
 from .mfa import LOGIN_CHALLENGE, pending_stage, stage_expiry
-from .models import AdministratorMFA, AuditEvent, CashMovement, Customer, Payment, Product, Quote, QuoteLine, ReturnPayment, Sale, SaleLine, Shift, StockMovement
+from .models import (
+    AdministratorMFA, AuditEvent, CashMovement, Customer, CustomerReceivable, Payment, Product,
+    Quote, QuoteLine, ReturnPayment, Sale, SaleLine, Shift, StockMovement,
+)
 from .session_access import SESSION_VERSION_KEY, session_version
 
 CENT = Decimal("0.01")
@@ -102,6 +107,9 @@ def user_data(user):
         "view_payables": user.has_perm("pos.view_supplierpayable"),
         "add_payable": user.has_perm("pos.add_supplierpayable"),
         "add_payable_payment": user.has_perm("pos.add_supplierpayablepayment"),
+        "view_receivables": user.has_perm("pos.view_customerreceivable"),
+        "add_receivable_payment": user.has_perm("pos.add_customerreceivablepayment"),
+        "sell_on_credit": user.has_perms(("pos.add_sale", "pos.add_customerreceivable")),
         "view_customers": user.has_perm("pos.view_customer"),
         "add_customer": user.has_perm("pos.add_customer"),
         "change_customer": user.has_perm("pos.change_customer"),
@@ -297,13 +305,14 @@ def shift_data(current):
         sale_count=Count("id"), sales_total=Sum("total", default=ZERO),
     )
     cash_refunds = refunds.get(Payment.Method.CASH, ZERO)
+    cash_collections = Decimal(sum_cents(current.customer_collections)) / 100
     movements = current.cash_movements.aggregate(
         cash_in=Sum("amount", filter=Q(direction=CashMovement.Direction.IN), default=ZERO),
         cash_out=Sum("amount", filter=Q(direction=CashMovement.Direction.OUT), default=ZERO),
     )
     expected = (
         current.opening_cash + payments.get((Payment.Method.CASH, False), ZERO) - cash_refunds
-        + movements["cash_in"] - movements["cash_out"]
+        + movements["cash_in"] - movements["cash_out"] + cash_collections
     )
     closed_movements = list(current.cash_movements.order_by("id").values(
         "id", "direction", "amount", "reason", "created_at",
@@ -316,6 +325,7 @@ def shift_data(current):
         "payment_totals": payment_totals,
         "refunded_total": sum(refunds.values(), ZERO),
         "refunded_cash": cash_refunds,
+        "cash_collections": cash_collections,
         "voided_total": sum(voided.values(), ZERO),
         "cash_movements": closed_movements,
         **movements,
@@ -436,6 +446,7 @@ def sale_data(sale):
         "id": sale.id, "created_at": sale.created_at, "total": sale.total,
         "subtotal": sale.subtotal, "tax": sale.tax,
         "customer_name": sale.customer_name, "quote_id": sale.quote_id,
+        "credit_due_on": sale.receivable.due_on if hasattr(sale, "receivable") else None,
         "lines": list(sale.lines.order_by("id").values("name", "unit_price", "quantity", "tax")),
         "payments": payments,
     }
@@ -738,13 +749,23 @@ def sales(request):
     ):
         return error("No tienes permiso para usar este registro.", 403)
     quantities = {} if quote_id else item_quantities(data["items"])
-    payments = checkout_payments(data["payments"])
+    credit_due = date.fromisoformat(data["credit_due_on"]) if data.get("credit_due_on") is not None else None
+    if credit_due:
+        if not request.user.has_perm("pos.add_customerreceivable"):
+            return error("No tienes permiso para registrar ventas a crédito.", 403)
+        if data.get("payments", []) != [] or not (customer_id or quote_id):
+            return error("Selecciona un cliente y registra el total como crédito.")
+        payments = []
+    else:
+        payments = checkout_payments(data["payments"])
     # The original payment tuple keeps existing checkout references valid.
     operation = [sorted(quantities.items()), [payment[:3] for payment in payments]]
     if quote_id or customer_id:
         operation.append({"quote": quote_id, "customer": customer_id})
     if any(payment.cash_received is not None for payment in payments):
         operation.append({"cash_received": [payment.cash_received for payment in payments]})
+    if credit_due:
+        operation.append({"credit_due_on": credit_due})
     signature = json.dumps(operation, default=str)
     fingerprint = hashlib.sha256(signature.encode()).hexdigest()
     with transaction.atomic():
@@ -754,6 +775,8 @@ def sales(request):
             if existing.fingerprint != fingerprint:
                 return error("Esta solicitud ya se usó con otros datos.", 409)
             return JsonResponse({"sale": sale_data(existing)})
+        if credit_due and credit_due < timezone.localdate():
+            return error("El vencimiento del crédito debe ser hoy o posterior.")
         current = Shift.objects.select_for_update().filter(
             cashier=request.user, closed_at__isnull=True,
         ).first()
@@ -800,7 +823,7 @@ def sales(request):
             ))
             product.stock -= quantity
         total = money(subtotal + tax)
-        if sum(payment.amount for payment in payments) != total:
+        if not credit_due and sum(payment.amount for payment in payments) != total:
             return error(f"Los pagos deben sumar RD$ {total}.")
         try:
             with transaction.atomic():
@@ -830,4 +853,7 @@ def sales(request):
             )
             for payment in payments
         ])
+        if credit_due:
+            CustomerReceivable.objects.create(sale=sale, amount_cents=int(total * 100), due_on=credit_due)
+            record_audit(AuditEvent.Action.CREDIT_SALE, request.user, sale.pk, f"Venta #{sale.pk}", f"RD$ {total:.2f} · Vence {credit_due}")
         return JsonResponse({"sale": sale_data(sale)}, status=201)

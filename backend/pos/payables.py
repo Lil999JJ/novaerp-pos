@@ -1,5 +1,4 @@
 from datetime import date
-from decimal import Decimal
 from uuid import UUID
 
 from django.core.paginator import InvalidPage, Paginator
@@ -9,12 +8,9 @@ from django.http import JsonResponse
 from django.utils import timezone
 
 from .audit import record_audit
+from .ledger import format_cents
 from .models import AuditEvent, Payment, PurchaseOrder, SupplierPayable
 from .views import body, endpoint, error, money, object_id, string
-
-
-def format_cents(value):
-    return f"{Decimal(value) / 100:.2f}"
 
 
 def payable_summary(payable, paid_cents, today):
