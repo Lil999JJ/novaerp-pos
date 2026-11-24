@@ -68,6 +68,12 @@ En **Reporte de inventario**, los usuarios con acceso a movimientos de inventari
 pueden consultar agotados, inactivos y existencias bajas según un límite ajustable.
 La impresión y el CSV incluyen todos los productos que coinciden con los filtros.
 
+En **Inventario → Importar CSV** puedes descargar la plantilla, revisar las filas
+y confirmar el lote. El archivo debe estar en UTF-8 y admite hasta 200 productos
+y 48 KB. Las columnas requeridas son `sku`, `nombre` y `precio`. `codigo_barras`,
+`itbis` y `stock` son opcionales. El lote crea productos nuevos y registra sus
+entradas iniciales de inventario.
+
 ## Despliegue
 
 La arquitectura prevista usa Cloudflare Pages para React, Render para Django

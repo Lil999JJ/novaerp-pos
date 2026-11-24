@@ -21,6 +21,49 @@ class StockCountTests(TestCase):
             content_type__app_label="pos", codename__in=permissions,
         ))
 
+    def import_products(self, content, action="preview"):
+        return self.client.post("/api/products/import/", {"csv": content, "action": action}, content_type="application/json")
+
+    def test_product_csv_previews_before_import_and_records_opening_stock(self):
+        content = "\ufeffsku;nombre;codigo_barras;precio;itbis;stock\r\nB-01;Batería;00123;130,50;18;4\r\nC-01;Cargador;;70,00;;\r\n"
+        self.assertEqual(self.import_products(content).status_code, 403)
+        self.grant("add_product")
+        preview = self.import_products(content)
+        self.assertEqual(preview.status_code, 200, preview.json())
+        self.assertEqual(preview.json()["errors"], [])
+        self.assertEqual(preview.json()["products"][0]["price"], "130.50")
+        self.assertEqual(Product.objects.count(), 1)
+        self.assertFalse(StockMovement.objects.exists())
+
+        saved = self.import_products(content, "commit")
+        self.assertEqual(saved.status_code, 201, saved.json())
+        self.assertEqual(saved.json()["imported"], 2)
+        product = Product.objects.get(sku="B-01")
+        self.assertEqual(product.barcode, "00123")
+        self.assertEqual(product.stock, 4)
+        movement = StockMovement.objects.get()
+        self.assertEqual((movement.product, movement.actor, movement.kind), (product, self.user, StockMovement.Kind.OPENING))
+        self.assertEqual((movement.delta, movement.balance), (4, 4))
+        self.assertEqual(self.import_products(content, "commit").status_code, 409)
+        self.assertEqual(Product.objects.count(), 3)
+
+    def test_product_csv_rejects_invalid_or_conflicting_batches_as_a_unit(self):
+        self.grant("add_product")
+        header = "sku,nombre,precio\n"
+        invalid = header + 'A-01,"Artículo, nuevo",100\nA-01,Repetido,90\nB-01,Precio incorrecto,abc\n'
+        preview = self.import_products(invalid).json()
+        self.assertEqual([row["line"] for row in preview["errors"]], [3, 4])
+        self.assertEqual(preview["products"][0]["name"], "Artículo, nuevo")
+        self.assertEqual(self.import_products(invalid, "commit").status_code, 409)
+        self.assertEqual(self.import_products(header + 'A-01,"Sin cierre,100').status_code, 400)
+        self.assertEqual(Product.objects.count(), 1)
+
+        valid = header + "A-01,Primero,100\nB-01,Segundo,90\n"
+        self.assertEqual(self.import_products(valid).json()["errors"], [])
+        Product.objects.create(sku="B-01", name="Otro registro", price="20", active=False)
+        self.assertEqual(self.import_products(valid, "commit").status_code, 409)
+        self.assertFalse(Product.objects.filter(sku="A-01").exists())
+
     def test_inventory_report_filters_and_downloads_all_matching_rows(self):
         path = "/api/reports/inventory/"
         self.assertEqual(self.client.get(path).status_code, 403)

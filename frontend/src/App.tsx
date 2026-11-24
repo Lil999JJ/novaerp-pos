@@ -13,6 +13,7 @@ import { findScannedProduct } from './barcode'
 import { SaleReturns } from './SaleReturns'
 import { SalesHistory } from './SalesHistory'
 import { InventoryReport } from './InventoryReport'
+import { ProductImport } from './ProductImport'
 import { ShiftClosingDocument, ShiftClosingsPage, type Shift } from './ShiftClosings'
 import { cashDirections, methods } from './payments'
 import './App.css'
@@ -78,6 +79,7 @@ function App() {
   const [notice, setNotice] = useState('')
   const [busy, setBusy] = useState(false)
   const [productForm, setProductForm] = useState<Product | 'new'>()
+  const [showProductImport, setShowProductImport] = useState(false)
   const [catalogFilter, setCatalogFilter] = useState('active')
   const [movementProduct, setMovementProduct] = useState<Product>()
   const [mobileMenu, setMobileMenu] = useState(false)
@@ -336,6 +338,7 @@ function App() {
     setReceipt(undefined)
     setMovementProduct(undefined)
     setProductForm(undefined)
+    setShowProductImport(false)
     setMobileMenu(false)
     setShowCloseShift(false)
     setPage(nextPage)
@@ -434,6 +437,7 @@ function App() {
             setSaleCustomer(null); setCheckoutQuote(null)
             setMovementProduct(undefined)
             setProductForm(undefined)
+            setShowProductImport(false)
             setCatalogFilter('active')
             setMobileMenu(false)
             setShowCloseShift(false)
@@ -447,8 +451,14 @@ function App() {
         <header className="heading">
           <div><h1>{page}</h1></div>
           {page === 'Caja' && <span className={shift ? 'status open' : 'status'}>{shift ? 'Turno abierto' : 'Turno cerrado'}</span>}
-          {page === 'Inventario' && user.manage_inventory && <button className="primary" disabled={busy || attemptFailed}
-            onClick={() => setProductForm(productForm === 'new' ? undefined : 'new')}>Nuevo producto</button>}
+          {page === 'Inventario' && user.manage_inventory && <div className="document-actions">
+            <button type="button" disabled={busy || attemptFailed} onClick={() => {
+              setProductForm(undefined); setShowProductImport(true)
+            }}>Importar CSV</button>
+            <button className="primary" disabled={busy || attemptFailed} onClick={() => {
+              setShowProductImport(false); setProductForm(productForm === 'new' ? undefined : 'new')
+            }}>Nuevo producto</button>
+          </div>}
         </header>
         {error && <div className="alert" role="alert">{error}</div>}
         {notice && <div className="notice" role="status">{notice}</div>}
@@ -485,6 +495,14 @@ function App() {
           <button type="button" disabled={busy || Boolean(cashAttempt)} onClick={() => setShowCashMovement(false)}>Cancelar</button>
         </form>}
         {page === 'Caja' && closing && <ShiftClosingDocument closing={closing} cashier={user.name} />}
+        {page === 'Inventario' && user.manage_inventory && showProductImport && <ProductImport csrf={csrf}
+          onCancel={() => setShowProductImport(false)} onImported={(count) => {
+            setShowProductImport(false)
+            setCatalogFilter('active')
+            setQuery('')
+            setNotice(count === 1 ? 'Se importó 1 producto.' : `Se importaron ${count} productos.`)
+            void refreshProducts().catch(() => setError('La importación se guardó. Recarga la página para actualizar el catálogo.'))
+          }} />}
         {page === 'Inventario' && productForm && <form key={editingProduct?.id ?? 'new'} className="panel product-form" onSubmit={saveProduct}>
           <h2 ref={productFormHeading} tabIndex={-1}>{editingProduct ? 'Editar producto' : 'Registrar producto'}</h2>
           <div className="form-grid">
@@ -554,7 +572,7 @@ function App() {
                   onClick={() => changeQuantity(product, 1)}><Plus size={17} aria-hidden="true" /><span>Agregar</span></button></td>}
                 {page === 'Inventario' && (user.view_movements || user.change_products) && <td><div className="document-actions">
                   {user.change_products && <button type="button" aria-label={'Editar ' + product.name} disabled={busy || attemptFailed}
-                    onClick={() => setProductForm(product)}>Editar</button>}
+                    onClick={() => { setShowProductImport(false); setProductForm(product) }}>Editar</button>}
                   {user.view_movements && <button aria-label={'Ver movimientos de ' + product.name}
                     onClick={() => setMovementProduct(product)}>Movimientos</button>}
                 </div></td>}
