@@ -1,12 +1,83 @@
+import csv
+import unicodedata
 from uuid import UUID
 
+from django.core.paginator import InvalidPage, Paginator
 from django.db import IntegrityError, transaction
-from django.db.models import F, OuterRef, Subquery
-from django.http import JsonResponse
+from django.db.models import Case, F, OuterRef, Q, Subquery, Value, When
+from django.http import JsonResponse, StreamingHttpResponse
 from django.utils import timezone
 
 from .models import Product, StockCount, StockMovement
 from .views import body, endpoint, error, object_id, string
+
+
+class CsvLine:
+    def write(self, value):
+        return value
+
+
+def csv_text(value):
+    value = value or ""
+    prefix = unicodedata.normalize("NFKC", value).lstrip(" \t\r\n\ufeff")
+    if prefix.startswith(("=", "+", "-", "@")) or value.lstrip(" ").startswith(("\t", "\r", "\n")):
+        return "'" + value
+    return value
+
+
+def inventory_csv(rows):
+    writer = csv.writer(CsvLine())
+    labels = {"out": "Agotado", "low": "Bajo stock", "available": "Disponible", "inactive": "Inactivo"}
+    yield "\ufeff" + writer.writerow(("SKU", "Producto", "Código de barras", "Existencias", "Estado"))
+    for row in rows.iterator():
+        yield writer.writerow((
+            csv_text(row["sku"]), csv_text(row["name"]), csv_text(row["barcode"]), row["stock"], labels[row["status"]],
+        ))
+
+
+@endpoint("GET")
+def inventory_report(request):
+    if not request.user.has_perm("pos.view_stockmovement"):
+        return error("No tienes permiso para consultar el reporte de inventario.", 403)
+    status = request.GET.get("status", "active")
+    low = request.GET.get("low", "5")
+    if not low.isascii() or not low.isdecimal() or len(low) > 10 or int(low) > 2147483647:
+        return error("Introduce un límite de stock bajo válido.")
+    threshold = int(low)
+    stock_filters = {
+        "active": Q(active=True),
+        "out": Q(active=True, stock=0),
+        "low": Q(active=True, stock__gt=0, stock__lte=threshold),
+        "available": Q(active=True, stock__gt=threshold),
+        "inactive": Q(active=False),
+    }
+    if status not in stock_filters:
+        return error("Selecciona un estado de inventario válido.")
+    search = string(request.GET.get("q", ""), 140)
+    if "\x00" in search:
+        return error("Escribe un texto de búsqueda válido.")
+    filters = stock_filters[status]
+    if search:
+        filters &= Q(sku__icontains=search) | Q(name__icontains=search) | Q(barcode__icontains=search)
+    rows = Product.objects.filter(filters).annotate(status=Case(
+        When(active=False, then=Value("inactive")),
+        When(stock=0, then=Value("out")),
+        When(stock__lte=threshold, then=Value("low")),
+        default=Value("available"),
+    )).order_by("stock", "name", "id").values("id", "sku", "name", "barcode", "stock", "status")
+
+    output = request.GET.get("format")
+    if output == "csv":
+        response = StreamingHttpResponse(inventory_csv(rows), content_type="text/csv; charset=utf-8")
+        response["Content-Disposition"] = 'attachment; filename="novaerp-inventario.csv"'
+        return response
+    if output == "print":
+        return JsonResponse({"products": list(rows)})
+    try:
+        page = Paginator(rows, 50).page(request.GET.get("page", 1))
+    except InvalidPage:
+        return error("La página solicitada no es válida.")
+    return JsonResponse({"products": list(page), "count": page.paginator.count, "has_next": page.has_next()})
 
 
 def last_movement_id(product_id):

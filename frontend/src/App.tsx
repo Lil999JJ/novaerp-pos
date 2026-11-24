@@ -12,6 +12,7 @@ import { BarcodeScanner } from './BarcodeScanner'
 import { findScannedProduct } from './barcode'
 import { SaleReturns } from './SaleReturns'
 import { SalesHistory } from './SalesHistory'
+import { InventoryReport } from './InventoryReport'
 import { ShiftClosingDocument, ShiftClosingsPage, type Shift } from './ShiftClosings'
 import { cashDirections, methods } from './payments'
 import './App.css'
@@ -41,7 +42,7 @@ type Receipt = SaleSummary & {
     pending: boolean; voided: boolean; cash_received: string | null; cash_change: string | null
   })[]
 }
-type Page = 'Caja' | 'Inventario' | 'Ventas' | 'Clientes' | 'Cotizaciones' | 'Compras' | 'Proveedores' | 'Conciliación' | 'Reportes' | 'Cierres de caja'
+type Page = 'Caja' | 'Inventario' | 'Ventas' | 'Clientes' | 'Cotizaciones' | 'Compras' | 'Proveedores' | 'Conciliación' | 'Reportes' | 'Cierres de caja' | 'Reporte de inventario'
 type Checkout = {
   reference: string; payments: Payment[]; quote_id?: number; customer_id?: number
   items?: { product: number; quantity: number }[]
@@ -389,6 +390,7 @@ function App() {
     ] },
     { title: 'Gestión', items: [
       { label: 'Inventario', icon: Boxes, visible: true },
+      { label: 'Reporte de inventario', icon: ChartNoAxesCombined, visible: user.view_movements },
       { label: 'Clientes', icon: UsersRound, visible: user.view_customers },
       { label: 'Proveedores', icon: Truck, visible: user.view_suppliers },
       { label: 'Compras', icon: ShoppingBag, visible: user.view_purchases },
@@ -509,6 +511,7 @@ function App() {
         {page === 'Conciliación' && <ReconciliationPage csrf={csrf} canConfirm={user.confirm_payment} />}
         {page === 'Cierres de caja' && user.view_shift_closings && <ShiftClosingsPage />}
         {page === 'Reportes' && <SalesReportPage />}
+        {page === 'Reporte de inventario' && user.view_movements && <InventoryReport />}
         {page === 'Cotizaciones' && <QuotesPage csrf={csrf} products={activeProducts}
           canAdd={user.add_quote && user.view_customers} canSell={user.sell && !hasItems && !attemptFailed && !busy}
           onConvert={loadQuote} />}

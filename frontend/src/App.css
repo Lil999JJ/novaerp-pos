@@ -131,13 +131,17 @@ legend { padding: 0; margin-bottom: 6px; font-weight: 700; }
   .refund-method { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .refund-method p { grid-column: 1 / -1; }
 }
+.stock-report-print { display: none; }
 @media print {
   .shell { display: block; }
   .sidebar, .workspace:has(.return-document) > :not(.return-document),
   .workspace:has(.receipt):not(:has(.return-document)) > :not(.receipt),
-  .workspace:not(:has(.receipt, .return-document)) > :not(.shift-report, .quote-document, .sales-report),
+  .workspace:not(:has(.receipt, .return-document)) > :not(.shift-report, .quote-document, .sales-report, .stock-report),
   .receipt-actions, .print-action { display: none; }
-  .workspace, .receipt, .return-document, .shift-report, .quote-document, .sales-report { padding: 0; margin: 0; border: 0; }
+  .workspace, .receipt, .return-document, .shift-report, .quote-document, .sales-report, .stock-report { padding: 0; margin: 0; border: 0; }
   .receipt, .return-document { width: 54mm; font-size: 10pt; color: #000; }
-  .shift-report, .quote-document, .sales-report { color: #000; }
+  .shift-report, .quote-document, .sales-report, .stock-report { color: #000; }
+  .stock-report-print { display: block; }
+  .stock-report .table-wrap { overflow: visible; }
+  .stock-report tr { break-inside: avoid; }
 }

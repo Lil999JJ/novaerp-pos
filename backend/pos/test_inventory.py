@@ -1,3 +1,5 @@
+import csv
+from io import StringIO
 from uuid import uuid4
 
 from django.contrib.auth.models import Permission, User
@@ -18,6 +20,35 @@ class StockCountTests(TestCase):
         self.user.user_permissions.add(*Permission.objects.filter(
             content_type__app_label="pos", codename__in=permissions,
         ))
+
+    def test_inventory_report_filters_and_downloads_all_matching_rows(self):
+        path = "/api/reports/inventory/"
+        self.assertEqual(self.client.get(path).status_code, 403)
+        self.assertEqual(self.client.get(path, {"format": "csv"}).status_code, 403)
+        self.grant("view_stockmovement")
+        item = Product.objects.create(sku="=MODELO", name="Batería", barcode="001234", price="10", stock=2)
+        empty = Product.objects.create(sku="ZERO", name="Sin saldo", price="10", stock=0)
+        archived = Product.objects.create(sku="PAST", name="Archivado", price="10", stock=0, active=False)
+        Product.objects.bulk_create([
+            Product(sku=f"LOW-{index}", name=f"Bajo {index}", price="10", stock=2) for index in range(50)
+        ])
+        low = {"status": "low", "low": "2"}
+        result = self.client.get(path, low).json()
+        self.assertTrue(result["has_next"])
+        self.assertEqual(result["count"], 51)
+        self.assertEqual(len(result["products"]), 50)
+        self.assertEqual(len(self.client.get(path, low | {"page": 2}).json()["products"]), 1)
+        self.assertEqual(len(self.client.get(path, low | {"format": "print"}).json()["products"]), 51)
+        found = self.client.get(path, low | {"q": "001234"}).json()["products"]
+        self.assertEqual([(row["id"], row["status"]) for row in found], [(item.pk, "low")])
+        self.assertEqual([row["id"] for row in self.client.get(path, {"status": "out"}).json()["products"]], [empty.pk])
+        self.assertEqual([row["id"] for row in self.client.get(path, {"status": "inactive"}).json()["products"]], [archived.pk])
+        self.assertEqual(self.client.get(path, {"low": "-1"}).status_code, 400)
+        response = self.client.get(path, low | {"format": "csv", "page": 2})
+        self.assertIn("attachment", response["Content-Disposition"])
+        rows = list(csv.reader(StringIO(b"".join(response.streaming_content).decode("utf-8-sig"))))
+        self.assertEqual(len(rows), 52)
+        self.assertIn(["'=MODELO", "Batería", "001234", "2", "Bajo stock"], rows)
 
     def payload(self, counted):
         snapshot = self.client.get(self.movements).json()

@@ -64,6 +64,10 @@ inactivos en Inventario. Los comprobantes históricos conservan sus datos y las
 existencias se ajustan desde **Movimientos**. Para actualizar los permisos en una
 base existente, ejecuta `setup_roles`.
 
+En **Reporte de inventario**, los usuarios con acceso a movimientos de inventario
+pueden consultar agotados, inactivos y existencias bajas según un límite ajustable.
+La impresión y el CSV incluyen todos los productos que coinciden con los filtros.
+
 ## Despliegue
 
 La arquitectura prevista usa Cloudflare Pages para React, Render para Django

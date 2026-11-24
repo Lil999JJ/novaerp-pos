@@ -31,4 +31,5 @@ urlpatterns = [
     path("api/reconciliation/", finance.reconciliation_queue),
     path("api/reconciliation/<int:payment_id>/", finance.confirm_payment),
     path("api/reports/sales/", finance.sales_report),
+    path("api/reports/inventory/", inventory.inventory_report),
 ]
