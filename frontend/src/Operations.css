@@ -1,0 +1,105 @@
+.workbench {
+  display: grid;
+  gap: 16px;
+  align-items: start;
+}
+
+@media (min-width: 1050px) {
+  .workbench:has(.workbench-detail) {
+    grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr);
+  }
+}
+
+.workbench :is(.workbench-list, .workbench-detail) {
+  min-width: 0;
+  margin-bottom: 0;
+  padding: clamp(14px, 2vw, 24px);
+}
+
+.workbench-list > .section-actions { align-items: center; }
+.workbench-list > .floating-filters { margin-bottom: 12px; }
+.workbench-list table { table-layout: auto; }
+.workbench-list th[scope="row"] { color: var(--app-ink); font-size: inherit; }
+.workbench-list th[scope="row"] small { display: block; margin-top: 3px; font-weight: 500; }
+.workbench-list :is(th, td) { padding: 10px 8px; overflow-wrap: anywhere; }
+.workbench-list thead { background: var(--app-ground); }
+.workbench-list :is(tbody tr:hover, tr[data-selected="true"]) { background: var(--app-accent-wash); }
+.workbench-list .workbench-amount { font-weight: 650; }
+.workbench-list .workbench-row-action { width: 52px; }
+.workbench-row-action button { display: grid; place-items: center; float: none; width: 40px; padding: 0; }
+.workbench-list nav { align-items: center; margin-top: 14px; }
+
+.workbench-filters { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 12px; }
+.workbench-list .document-actions button:has(svg) { display: inline-flex; align-items: center; gap: 6px; }
+.operations-workspace :is(.workbench-filters, .aging-buckets) button[aria-pressed="true"] {
+  border-color: var(--app-accent);
+  background: var(--app-accent-wash);
+  color: var(--app-accent-strong);
+}
+
+.work-status {
+  display: inline-block;
+  padding: 3px 8px;
+  border-radius: 6px;
+  color: var(--app-muted);
+  background: var(--register-track);
+  font-size: .75rem;
+  font-weight: 650;
+}
+.work-status:is([data-status="partial"], [data-status="overdue"]) {
+  color: var(--register-warning-text);
+  background: var(--register-warning);
+}
+.work-status:is([data-status="received"], [data-status="settled"]) {
+  color: var(--register-success-text);
+  background: var(--register-success);
+}
+
+.workbench-detail :is(h2, p) { overflow-wrap: anywhere; }
+.workbench-detail .section-actions { align-items: start; }
+.workbench-detail :is(.table-wrap, .workbench-detail-actions, .account-detail-totals) { margin-top: 16px; }
+.workbench-detail-actions .document-actions { align-items: center; }
+.workbench-detail caption { padding-block: 6px; text-align: left; font-weight: 650; }
+.workbench-detail h2:focus-visible { outline: 2px solid var(--app-accent); outline-offset: 4px; border-radius: 2px; }
+.purchase-progress {
+  display: grid;
+  justify-items: start;
+  gap: 12px;
+  padding: 12px;
+  border-radius: 8px;
+  background: var(--app-ground);
+}
+.purchase-progress label { width: 100%; grid-template-columns: 1fr auto; }
+.purchase-progress progress { grid-column: 1 / -1; width: 100%; height: 10px; accent-color: var(--app-accent); }
+
+.account-detail-totals .account-balance {
+  grid-column: 1 / -1;
+  padding: 12px 14px;
+  border-radius: 8px;
+  background: var(--app-accent-wash);
+}
+.account-balance dd { color: var(--app-accent-strong); font-size: 1.45rem; overflow-wrap: anywhere; }
+.floating-form .payable-order-search { margin-bottom: 14px; padding-bottom: 14px; border-bottom: 1px solid var(--app-line); }
+
+.aging-overview { padding: clamp(14px, 2vw, 24px); }
+.aging-summary { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: start; gap: 12px 30px; }
+.aging-summary h2 { margin-bottom: 4px; }
+.aging-summary dl { display: flex; flex-wrap: wrap; gap: 12px 28px; margin: 0; }
+.aging-summary dt { color: var(--app-muted); font-size: .82rem; }
+.aging-summary dd { margin: 4px 0 0; font-size: 1.2rem; font-weight: 700; font-variant-numeric: tabular-nums; }
+.aging-summary dl > :nth-child(2) dd { color: var(--register-warning-text); }
+.aging-buckets { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 136px), 1fr)); gap: 8px; margin-top: 16px; }
+.aging-buckets button { display: grid; gap: 4px; min-width: 0; padding: 10px; text-align: start; font-variant-numeric: tabular-nums; }
+.aging-bucket-range { font-size: .82rem; }
+.aging-buckets button > span { overflow-wrap: anywhere; }
+.aging-track { display: block; height: 4px; margin-top: 5px; border-radius: 4px; background: var(--register-track); overflow: hidden; }
+.aging-track span { display: block; height: 100%; background: var(--app-accent); }
+.aging-buckets [data-due="true"] .aging-track span { background: var(--register-warning-text); }
+
+@media (max-width: 540px) {
+  .workbench-list :is(th, td) { padding-inline: 4px; }
+  .workbench-list th[scope="row"] { font-size: .875rem; }
+  .workbench-list .number { white-space: normal; }
+  .workbench-list .workbench-row-action { width: 44px; }
+  .workbench-row-action button { width: 36px; min-height: 44px; }
+}

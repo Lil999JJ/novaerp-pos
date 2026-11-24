@@ -7,6 +7,7 @@ const ranges = {
 }
 const currency = new Intl.NumberFormat('es-DO', { style: 'currency', currency: 'DOP' })
 const date = new Intl.DateTimeFormat('es-DO', { dateStyle: 'medium', timeZone: 'UTC' })
+const keys = Object.keys(ranges) as (keyof typeof ranges)[]
 
 export type Aging = { buckets: Record<keyof typeof ranges, { balance: string; count: number }>; total: string }
 
@@ -16,17 +17,31 @@ export function AgingOptions() {
   </optgroup>
 }
 
-export function AgingReport({ aging, today }: { aging: Aging; today: string }) {
-  return <div className="table-wrap">
-    <table>
-      <caption>Antigüedad de saldos al {date.format(new Date(today))}</caption>
-      <thead><tr><th>Días de vencimiento</th><th className="number">Cuentas</th><th className="number">Saldo</th></tr></thead>
-      <tbody>{(Object.keys(ranges) as (keyof typeof ranges)[]).map((key) => <tr key={key}>
-        <th scope="row">{ranges[key]}</th>
-        <td className="number">{aging.buckets[key].count}</td>
-        <td className="number">{currency.format(Number(aging.buckets[key].balance))}</td>
-      </tr>)}</tbody>
-      <tfoot><tr><th scope="row" colSpan={2}>Saldo pendiente total</th><td className="number">{currency.format(Number(aging.total))}</td></tr></tfoot>
-    </table>
-  </div>
+export function AgingReport({ aging, today, selected, disabled, onSelect }: {
+  aging: Aging; today: string; selected: string; disabled: boolean; onSelect: (status: string) => void
+}) {
+  const total = Number(aging.total)
+  const overdue = keys.filter((key) => key !== 'current').reduce((sum, key) => sum + Number(aging.buckets[key].balance), 0)
+  return <section className="panel aging-overview" aria-labelledby="aging-title">
+    <div className="aging-summary">
+      <div><h2 id="aging-title">Antigüedad de saldos</h2><p>Al {date.format(new Date(today))}</p></div>
+      <dl>
+        <div><dt>Saldo pendiente total</dt><dd>{currency.format(total)}</dd></div>
+        <div><dt>Saldo vencido</dt><dd>{currency.format(overdue)}</dd></div>
+      </dl>
+    </div>
+    <div className="aging-buckets" role="group" aria-label="Filtrar cuentas por antigüedad">
+      {keys.map((key) => {
+        const { balance, count } = aging.buckets[key]
+        const part = total > 0 ? Number(balance) / total * 100 : 0
+        return <button type="button" key={key} disabled={disabled} aria-pressed={selected === key}
+          data-due={key !== 'current'} onClick={() => onSelect(selected === key ? 'all' : key)}>
+          <span className="aging-bucket-range">{ranges[key]}</span>
+          <span>{currency.format(Number(balance))}</span>
+          <small>{count} {count === 1 ? 'cuenta' : 'cuentas'}</small>
+          <span className="aging-track" aria-hidden="true"><span style={{ width: part + '%' }} /></span>
+        </button>
+      })}
+    </div>
+  </section>
 }

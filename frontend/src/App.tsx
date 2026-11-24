@@ -26,6 +26,7 @@ import { ShiftClosingDocument, ShiftClosingsPage, type Shift } from './ShiftClos
 import { cashDirections, methods } from './payments'
 import './App.css'
 import './Register.css'
+import './Operations.css'
 
 type User = {
   name: string; manage_users: boolean; mfa_enabled: boolean; manage_inventory: boolean; change_products: boolean; sell: boolean; view_sales: boolean; view_shift_closings: boolean; view_audit_log: boolean

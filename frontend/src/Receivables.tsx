@@ -1,6 +1,7 @@
+import { ChevronRight } from 'lucide-react'
 import { useToast } from './toast-context'
 import { FloatingFilters, FloatingForm } from './FloatingForm'
-import { useEffect, useState, type FormEvent } from 'react'
+import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { api, ApiError, message } from './api'
 import { methods } from './payments'
 import { AgingOptions, AgingReport, type Aging } from './AgingReport'
@@ -28,6 +29,10 @@ export function Receivables({ csrf, canCollect, canCollectCash, onCollected }: {
   const [query, setQuery] = useState({ q: '', status: 'all', page: 1 })
   const [results, setResults] = useState<Results>()
   const [detail, setDetail] = useState<Detail>()
+  const detailHeading = useRef<HTMLHeadingElement>(null)
+  const detailTrigger = useRef<HTMLButtonElement>(null)
+  const detailId = detail?.id
+  useEffect(() => { if (detailId !== undefined) detailHeading.current?.focus() }, [detailId])
   const [showCollection, setShowCollection] = useState(false)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
@@ -81,76 +86,86 @@ export function Receivables({ csrf, canCollect, canCollectCash, onCollected }: {
 
   return <>
     {error && <p className="alert" role="alert">{error}</p>}
-    {detail && <section className="panel">
-      <header className="section-actions">
-        <div><h2>{detail.customer}</h2><p>Venta #{detail.sale_id} · {statuses[detail.status]} · Vence {formatDay(detail.due_on)}</p></div>
-        <button type="button" disabled={busy || Boolean(attempt)} onClick={() => setDetail(undefined)}>Cerrar detalle</button>
-      </header>
-      <dl className="closing-totals">
-        <div><dt>Crédito original</dt><dd>{amount(detail.amount)}</dd></div>
-        <div><dt>Cobrado</dt><dd>{amount(detail.paid)}</dd></div>
-        <div><dt>Reducción del saldo por devoluciones</dt><dd>{amount(detail.credit_reduction)}</dd></div>
-        <div><dt>Abonos reembolsados</dt><dd>{amount(detail.refunded)}</dd></div>
-        <div><dt>Saldo por cobrar</dt><dd>{amount(detail.balance)}</dd></div>
-      </dl>
-      {canCollect && detail.status !== 'settled' && !showCollection && <button type="button" className="primary" aria-haspopup="dialog" disabled={busy}
-        onClick={() => setShowCollection(true)}>Registrar cobro</button>}
-      {canCollect && detail.status !== 'settled' && showCollection && <FloatingForm title="Registrar cobro" busy={busy || Boolean(attempt)} error={error} onClose={() => setShowCollection(false)}>
-        <form className="finance-filters" key={detail.id} onSubmit={collect}>
-          <label>Fecha del cobro<input name="paid_on" type="date" max={results?.today} required
-            defaultValue={attempt?.paid_on ?? results?.today} disabled={Boolean(attempt)} /></label>
-          <label>Importe cobrado (RD$)<input name="amount" type="number" min="0.01" max={detail.balance} step="0.01" required
-            defaultValue={attempt?.amount} disabled={Boolean(attempt)} /></label>
-          <label>Método<select name="method" defaultValue={attempt?.method ?? 'transfer'} disabled={Boolean(attempt)}>
-            {Object.entries(methods).map(([value, label]) => (value !== 'cash' || canCollectCash || attempt?.method === 'cash') &&
-              <option key={value} value={value}>{label}</option>)}
-          </select></label>
-          <label>Referencia del cobro<input name="reference" maxLength={80} defaultValue={attempt?.reference} disabled={Boolean(attempt)} /></label>
-          <button className="primary" disabled={busy}>{attempt ? 'Reintentar el mismo cobro' : 'Registrar cobro'}</button>
-        </form>
-      </FloatingForm>}
-      {detail.payments.length ? <div className="table-wrap"><table>
-        <caption>Historial de cobros</caption>
-        <thead><tr><th>Fecha</th><th>Método</th><th>Referencia</th><th>Usuario</th>
-          <th className="number">Importe</th><th className="number">Reembolsado</th></tr></thead>
-        <tbody>{detail.payments.map((payment) => <tr key={payment.id}>
-          <td>{formatDay(payment.paid_on)}</td><td>{methods[payment.method]}{payment.shift_id && <small>Turno #{payment.shift_id}</small>}</td>
-          <td>{payment.reference || '—'}</td><td>{payment.operator}</td><td className="number">{amount(payment.amount)}</td>
-          <td className="number">{amount(payment.refunded)}</td>
-        </tr>)}</tbody>
-      </table></div> : <p className="empty">Todavía no hay cobros registrados.</p>}
-    </section>}
-    <section className="panel">
-      <h2>Ventas a crédito</h2>
-      <FloatingFilters>
-        <form className="finance-filters" onSubmit={(event) => {
-          event.preventDefault()
-          const form = new FormData(event.currentTarget)
-          setError(''); setQuery({ q: String(form.get('q')), status: String(form.get('status')), page: 1 })
-        }}>
-          <label>Cliente o número de venta<input name="q" type="search" maxLength={140} defaultValue={query.q} /></label>
-          <label>Estado o antigüedad<select name="status" defaultValue={query.status}><option value="all">Todas</option>
-            {Object.entries(statuses).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
-            <AgingOptions />
-          </select></label>
-          <button type="submit" disabled={busy}>Consultar</button>
-        </form>
-      </FloatingFilters>
-      {results && <AgingReport aging={results.aging} today={results.today} />}
-      {!results ? !error && <p className="empty" role="status">Cargando cuentas…</p>
-        : results.accounts.length ? <div className="table-wrap"><table>
-          <thead><tr><th>Cliente</th><th>Venta</th><th>Vencimiento</th><th>Estado</th><th className="number">Saldo</th><th aria-label="Acciones" /></tr></thead>
-          <tbody>{results.accounts.map((row) => <tr key={row.id}>
-            <td>{row.customer}</td><td>#{row.sale_id}</td><td>{formatDay(row.due_on)}</td><td>{statuses[row.status]}</td>
-            <td className="number">{amount(row.balance)}</td><td><button type="button" disabled={busy || Boolean(attempt)}
-              aria-label={'Ver crédito de venta ' + row.sale_id} onClick={() => void act(() => openDetail(row.id))}>Ver crédito</button></td>
+    {results && <AgingReport aging={results.aging} today={results.today} selected={query.status} disabled={busy || Boolean(attempt)}
+      onSelect={(status) => { setError(''); setQuery({ ...query, status, page: 1 }) }} />}
+    <div className="workbench">
+      <section className="panel workbench-list">
+        <header className="section-actions"><h2>Ventas a crédito</h2></header>
+        <FloatingFilters>
+          <form className="finance-filters" onSubmit={(event) => {
+            event.preventDefault()
+            const form = new FormData(event.currentTarget)
+            setError(''); setQuery({ q: String(form.get('q')), status: String(form.get('status')), page: 1 })
+          }}>
+            <label>Cliente o número de venta<input name="q" type="search" maxLength={140} defaultValue={query.q} /></label>
+            <label>Estado o antigüedad<select name="status" defaultValue={query.status}><option value="all">Todas</option>
+              {Object.entries(statuses).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+              <AgingOptions />
+            </select></label>
+            <button type="submit" disabled={busy}>Consultar</button>
+          </form>
+        </FloatingFilters>
+        {!results ? !error && <p className="empty" role="status">Cargando cuentas…</p>
+          : results.accounts.length ? <div className="table-wrap"><table>
+            <thead><tr><th scope="col">Cliente</th><th scope="col">Vencimiento</th>
+              <th scope="col" className="number">Saldo</th><th scope="col" aria-label="Acciones" /></tr></thead>
+            <tbody>{results.accounts.map((row) => <tr key={row.id} data-selected={detailId === row.id}>
+              <th scope="row"><strong>{row.customer}</strong><small>Venta #{row.sale_id}</small></th>
+              <td><span className="work-status" data-status={row.status}>{statuses[row.status]}</span><small>{formatDay(row.due_on)}</small></td>
+              <td className="number workbench-amount">{amount(row.balance)}</td>
+              <td className="workbench-row-action"><button type="button" disabled={busy || Boolean(attempt)}
+                aria-label={'Ver crédito de venta ' + row.sale_id} aria-expanded={detailId === row.id}
+                aria-controls={detailId === row.id ? 'account-detail' : undefined} onClick={(event) => {
+                  detailTrigger.current = event.currentTarget
+                  void act(() => openDetail(row.id))
+                }}><ChevronRight size={17} aria-hidden="true" /></button></td>
+            </tr>)}</tbody>
+          </table></div> : <p className="empty">No hay cuentas para estos filtros.</p>}
+        {(query.page > 1 || results?.has_next) && <nav className="document-actions" aria-label="Páginas de cuentas por cobrar">
+          <button type="button" disabled={busy || query.page === 1} onClick={() => setQuery({ ...query, page: query.page - 1 })}>Anterior</button>
+          <span>Página {query.page}</span>
+          <button type="button" disabled={busy || !results?.has_next} onClick={() => setQuery({ ...query, page: query.page + 1 })}>Siguiente</button>
+        </nav>}
+      </section>
+      {detail && <section className="panel workbench-detail" id="account-detail" aria-labelledby="account-detail-title">
+        <header className="section-actions">
+          <div><h2 id="account-detail-title" ref={detailHeading} tabIndex={-1}>{detail.customer}</h2><p>Venta #{detail.sale_id} · {statuses[detail.status]} · Vence {formatDay(detail.due_on)}</p></div>
+          <button type="button" disabled={busy || Boolean(attempt)} onClick={() => { setDetail(undefined); detailTrigger.current?.focus() }}>Cerrar detalle</button>
+        </header>
+        <dl className="closing-totals account-detail-totals">
+          <div className="account-balance"><dt>Saldo por cobrar</dt><dd>{amount(detail.balance)}</dd></div>
+          <div><dt>Crédito original</dt><dd>{amount(detail.amount)}</dd></div>
+          <div><dt>Cobrado</dt><dd>{amount(detail.paid)}</dd></div>
+          <div><dt>Reducción del saldo por devoluciones</dt><dd>{amount(detail.credit_reduction)}</dd></div>
+          <div><dt>Abonos reembolsados</dt><dd>{amount(detail.refunded)}</dd></div>
+        </dl>
+        {canCollect && detail.status !== 'settled' && !showCollection && <button type="button" className="primary" aria-haspopup="dialog" disabled={busy}
+          onClick={() => setShowCollection(true)}>Registrar cobro</button>}
+        {canCollect && detail.status !== 'settled' && showCollection && <FloatingForm title="Registrar cobro" busy={busy || Boolean(attempt)} error={error} onClose={() => setShowCollection(false)}>
+          <form className="finance-filters" key={detail.id} onSubmit={collect}>
+            <label>Fecha del cobro<input name="paid_on" type="date" max={results?.today} required
+              defaultValue={attempt?.paid_on ?? results?.today} disabled={Boolean(attempt)} /></label>
+            <label>Importe cobrado (RD$)<input name="amount" type="number" min="0.01" max={detail.balance} step="0.01" required
+              defaultValue={attempt?.amount} disabled={Boolean(attempt)} /></label>
+            <label>Método<select name="method" defaultValue={attempt?.method ?? 'transfer'} disabled={Boolean(attempt)}>
+              {Object.entries(methods).map(([value, label]) => (value !== 'cash' || canCollectCash || attempt?.method === 'cash') &&
+                <option key={value} value={value}>{label}</option>)}
+            </select></label>
+            <label>Referencia del cobro<input name="reference" maxLength={80} defaultValue={attempt?.reference} disabled={Boolean(attempt)} /></label>
+            <button className="primary" disabled={busy}>{attempt ? 'Reintentar el mismo cobro' : 'Registrar cobro'}</button>
+          </form>
+        </FloatingForm>}
+        {detail.payments.length ? <div className="table-wrap"><table>
+          <caption>Historial de cobros</caption>
+          <thead><tr><th>Fecha</th><th>Método</th><th>Referencia</th><th>Usuario</th>
+            <th className="number">Importe</th><th className="number">Reembolsado</th></tr></thead>
+          <tbody>{detail.payments.map((payment) => <tr key={payment.id}>
+            <td>{formatDay(payment.paid_on)}</td><td>{methods[payment.method]}{payment.shift_id && <small>Turno #{payment.shift_id}</small>}</td>
+            <td>{payment.reference || '—'}</td><td>{payment.operator}</td><td className="number">{amount(payment.amount)}</td>
+            <td className="number">{amount(payment.refunded)}</td>
           </tr>)}</tbody>
-        </table></div> : <p className="empty">No hay cuentas para estos filtros.</p>}
-      {(query.page > 1 || results?.has_next) && <nav className="document-actions" aria-label="Páginas de cuentas por cobrar">
-        <button type="button" disabled={busy || query.page === 1} onClick={() => setQuery({ ...query, page: query.page - 1 })}>Anterior</button>
-        <span>Página {query.page}</span>
-        <button type="button" disabled={busy || !results?.has_next} onClick={() => setQuery({ ...query, page: query.page + 1 })}>Siguiente</button>
-      </nav>}
-    </section>
+        </table></div> : <p className="empty">Todavía no hay cobros registrados.</p>}
+      </section>}
+    </div>
   </>
 }

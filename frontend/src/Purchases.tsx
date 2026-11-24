@@ -1,4 +1,5 @@
 import { useToast } from './toast-context'
+import { ChevronRight, FileScan, Plus } from 'lucide-react'
 import { FloatingForm } from './FloatingForm'
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { api, ApiError, message } from './api'
@@ -11,6 +12,7 @@ const dateTime = new Intl.DateTimeFormat('es-DO', {
   dateStyle: 'medium', timeStyle: 'short', timeZone: 'America/Santo_Domingo',
 })
 const states = { open: 'Pendiente', partial: 'Parcial', received: 'Recibida' }
+const orderFilters = { all: 'Todas', open: 'Pendientes', partial: 'Parciales', received: 'Recibidas' } as const
 const kinds = {
   opening: 'Saldo inicial', sale: 'Venta', receipt: 'Recepción de compra', adjustment: 'Ajuste por conteo',
   return: 'Devolución de cliente', supplier_out: 'Devolución a proveedor',
@@ -58,6 +60,7 @@ export function PurchasesPage({ csrf, products, canCreate, canReceive, canReturn
 }) {
   const [orders, setOrders] = useState<OrderSummary[]>()
   const [order, setOrder] = useState<PurchaseOrder>()
+  const [orderFilter, setOrderFilter] = useState<keyof typeof orderFilters>('all')
   const [form, setForm] = useState(false)
   const [showDraft, setShowDraft] = useState(false)
   const [draftLines, setDraftLines] = useState<Record<number, InvoiceLine>>({})
@@ -79,9 +82,14 @@ export function PurchasesPage({ csrf, products, canCreate, canReceive, canReturn
   const { notify } = useToast()
   const nextRow = useRef(1)
   const orderHeading = useRef<HTMLHeadingElement>(null)
+  const orderTrigger = useRef<HTMLButtonElement>(null)
   const productName = useRef<HTMLInputElement>(null)
   const catalog = [...products, ...createdProducts.filter((entry) => !products.some((product) => product.id === entry.id))]
   const productDraft = productRow === undefined ? undefined : draftLines[productRow]
+  const visibleOrders = orders?.filter((entry) => orderFilter === 'all' || entry.status === orderFilter)
+  const orderedUnits = order?.lines.reduce((total, line) => total + line.quantity, 0) ?? 0
+  const receivedUnits = order?.lines.reduce((total, line) => total + line.received, 0) ?? 0
+  const orderId = order?.id
 
   useEffect(() => {
     let current = true
@@ -89,7 +97,7 @@ export function PurchasesPage({ csrf, products, canCreate, canReceive, canReturn
       .catch((failure) => { if (current) setError(message(failure)) })
     return () => { current = false }
   }, [])
-  useEffect(() => { if (order) orderHeading.current?.focus() }, [order])
+  useEffect(() => { if (orderId !== undefined) orderHeading.current?.focus() }, [orderId])
   useEffect(() => { if (productRow !== undefined) productName.current?.focus() }, [productRow])
 
   async function act(operation: () => Promise<void>) {
@@ -344,34 +352,61 @@ export function PurchasesPage({ csrf, products, canCreate, canReceive, canReturn
           </fieldset>
         </form>
       </FloatingForm>}
-      <section className="panel">
+      <div className="workbench">
+      <section className="panel workbench-list">
         <div className="section-actions">
           <h2>Órdenes recientes</h2>
           {canCreate && !form && !showDraft && <div className="document-actions">
             <button type="button" disabled={busy || receiving || returning} onClick={() => { setOrder(undefined); setShowDraft(true) }}>
-              Borrador con IA
+              <FileScan size={16} aria-hidden="true" /> Borrador con IA
             </button>
             <button className="primary" disabled={busy || receiving || returning} onClick={() => {
               setOrder(undefined); setSupplier(null); setSupplierDraft(undefined); setRows([0]); setDraftLines({}); setSelectedProducts({}); setDraftInvoiceNumber('')
               setForm(true); setError('')
-            }}>Nueva orden</button>
+            }}><Plus size={16} aria-hidden="true" /> Nueva orden</button>
           </div>}
         </div>
-        {orders?.length ? <div className="table-wrap"><table>
-          <thead><tr><th>Orden</th><th>Proveedor</th><th>Factura del proveedor</th><th>Fecha</th><th>Estado</th>
-            <th className="number">Costo</th><th aria-label="Acciones" /></tr></thead>
-          <tbody>{orders.map((item) => <tr key={item.id}>
-            <td>#{item.id}</td><td>{item.supplier_name}</td><td>{item.supplier_invoice_number || '—'}</td><td>{formatDate(item.created_at)}</td>
-            <td>{states[item.status]}</td><td className="number">{formatMoney(item.total)}</td>
-            <td><button disabled={busy || receiving || returning || form} aria-label={'Ver orden ' + item.id} onClick={() => showOrder(item.id)}>Ver</button></td>
+        {orders && orders.length > 0 && <div className="workbench-filters" role="group" aria-label="Estado de la orden">
+          {(Object.keys(orderFilters) as (keyof typeof orderFilters)[]).map((status) =>
+            <button type="button" key={status} aria-pressed={orderFilter === status} disabled={busy || receiving || returning}
+              onClick={() => { setOrderFilter(status); setOrder(undefined) }}>{orderFilters[status]}</button>,
+          )}
+        </div>}
+        {visibleOrders?.length ? <div className="table-wrap"><table>
+          <thead><tr><th scope="col">Orden y proveedor</th><th scope="col">Estado</th>
+            <th scope="col" className="number">Costo</th><th scope="col" aria-label="Acciones" /></tr></thead>
+          <tbody>{visibleOrders.map((item) => <tr key={item.id} data-selected={orderId === item.id}>
+            <th scope="row"><strong>{item.supplier_name}</strong><small>Orden #{item.id}
+              {item.supplier_invoice_number && ' · Factura ' + item.supplier_invoice_number}</small></th>
+            <td><span className="work-status" data-status={item.status}>{states[item.status]}</span><small>{formatDate(item.created_at)}</small></td>
+            <td className="number workbench-amount">{formatMoney(item.total)}</td>
+            <td className="workbench-row-action"><button type="button" disabled={busy || receiving || returning || form}
+              aria-label={'Ver orden ' + item.id} aria-expanded={orderId === item.id}
+              aria-controls={orderId === item.id ? 'purchase-detail' : undefined} onClick={(event) => {
+                orderTrigger.current = event.currentTarget
+                showOrder(item.id)
+              }}><ChevronRight size={17} aria-hidden="true" /></button></td>
           </tr>)}</tbody>
-        </table></div> : !error && <p className="empty">{orders ? 'Todavía no hay órdenes.' : 'Cargando órdenes…'}</p>}
+        </table></div> : !error && <p className="empty" role="status">
+          {orders?.length ? 'No hay órdenes recientes con este estado.' : orders ? 'Todavía no hay órdenes.' : 'Cargando órdenes…'}
+        </p>}
       </section>
-      {order && <section className="panel">
-        <div className="section-actions">
-          <div><h2 ref={orderHeading} tabIndex={-1}>Orden #{order.id}</h2><p>{order.supplier_name} · {states[order.status]}</p>
+      {order && <section className="panel workbench-detail" id="purchase-detail" aria-labelledby="purchase-detail-title">
+        <header className="section-actions">
+          <div><h2 id="purchase-detail-title" ref={orderHeading} tabIndex={-1}>Orden #{order.id}</h2><p>{order.supplier_name}</p>
             {order.supplier_invoice_number && <p>Factura {order.supplier_invoice_number}</p>}
           </div>
+          <button type="button" disabled={busy || receiving || returning} onClick={() => {
+            setOrder(undefined); orderTrigger.current?.focus()
+          }}>Cerrar detalle</button>
+        </header>
+        <div className="purchase-progress">
+          <span className="work-status" data-status={order.status}>{states[order.status]}</span>
+          <label>Unidades recibidas <strong>{receivedUnits} de {orderedUnits}</strong>
+            <progress value={receivedUnits} max={orderedUnits || 1} />
+          </label>
+        </div>
+        <div className="workbench-detail-actions">
           <div className="document-actions">
             {canCreate && !receiving && !returning && !showInvoiceForm && !order.supplier_invoice_number &&
               <button type="button" disabled={busy} onClick={() => setShowInvoiceForm(true)}>Asociar factura</button>}
@@ -469,6 +504,7 @@ export function PurchasesPage({ csrf, products, canCreate, canReceive, canReturn
           </li>)}</ul>
         </div>}
       </section>}
+      </div>
     </>
   )
 }
