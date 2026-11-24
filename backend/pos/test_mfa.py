@@ -40,6 +40,20 @@ class AdministratorMFATests(TestCase):
         self.assertIsNone(result.json()["user"])
         self.assertTrue(result.json()["mfa_required"])
 
+    @override_settings(NOVAERP_REQUIRE_ADMIN_MFA=True)
+    def test_administrator_must_enroll_before_using_production_api(self):
+        response = self.post(self.client, "/api/login/", username=self.admin.username, password=self.password)
+        self.assertEqual(response.status_code, 200)
+        self.assertTrue(response.json()["user"]["mfa_setup_required"])
+        self.assertEqual(self.client.get("/api/dashboard/").status_code, 403)
+
+        timestamp = int(timezone.now().timestamp())
+        with patch("pos.mfa.now_seconds", return_value=timestamp):
+            self.enroll(timestamp)
+
+        self.assertFalse(self.client.get("/api/session/").json()["user"]["mfa_setup_required"])
+        self.assertEqual(self.client.get("/api/dashboard/").status_code, 200)
+
     def test_enrollment_revokes_other_sessions_and_login_rejects_replayed_codes(self):
         existing = Client()
         existing.force_login(self.admin)

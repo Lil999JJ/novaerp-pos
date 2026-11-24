@@ -7,7 +7,6 @@ from django.contrib.auth import login
 from django.contrib.auth.hashers import check_password
 from django.contrib.auth.models import User
 from django.contrib.sessions.models import Session
-from django.core.cache import cache
 from django.db import transaction
 from django.http import JsonResponse
 from django.middleware.csrf import get_token
@@ -20,11 +19,12 @@ from .mfa import (
     pending_stage, read_secret, secret_cipher, stage_expiry,
 )
 from .models import AdministratorMFA, AuditEvent, UserSessionVersion
+from .rate_limits import allow, reset
 from .session_access import SESSION_VERSION_KEY, session_version
 from .views import body, endpoint, error, string, string_password, user_data
 
 
-@endpoint("POST")
+@endpoint("POST", allow_mfa_setup=True)
 def start_setup(request):
     user = request.user
     if not user.is_superuser:
@@ -32,14 +32,7 @@ def start_setup(request):
     password = string_password(body(request).get("password"))
     if AdministratorMFA.objects.filter(user=user).exists():
         return error("La cuenta ya tiene un autenticador configurado.", 409)
-    key = f"mfa-setup:{user.pk}"
-    cache.add(key, 0, 300)
-    try:
-        attempts = cache.incr(key)
-    except ValueError:
-        cache.set(key, 1, 300)
-        attempts = 1
-    if attempts > 5:
+    if not allow("mfa-setup", user.pk, 5, 300):
         return error("Demasiados intentos. Espera cinco minutos.", 429)
     if not check_password(password, user.password):
         return error("La contraseña actual no es correcta.")
@@ -52,11 +45,11 @@ def start_setup(request):
     request.session[ENROLLMENT] = {
         "secret": encrypted, "expires": stage_expiry(), "attempts": 0, "auth_hash": user.get_session_auth_hash(),
     }
-    cache.delete(key)
+    reset("mfa-setup", user.pk)
     return JsonResponse({"secret": secret, "username": user.username})
 
 
-@endpoint("POST")
+@endpoint("POST", allow_mfa_setup=True)
 def finish_setup(request):
     if not request.user.is_superuser:
         return error("La activación está disponible para cuentas administradoras.", 403)
@@ -64,6 +57,8 @@ def finish_setup(request):
     if not stage:
         return error("La configuración venció. Iníciala de nuevo.", 410)
     code = string(body(request).get("code"), 6)
+    if not allow("mfa-enrollment-code", request.user.pk, 10, 300):
+        return error("Demasiados intentos. Espera cinco minutos.", 429)
     with transaction.atomic():
         user = User.objects.select_for_update().filter(pk=request.user.pk, is_superuser=True, is_active=True).first()
         if (not user or not constant_time_compare(user.get_session_auth_hash(), stage["auth_hash"])
@@ -145,7 +140,8 @@ def verify_login(request):
         request.session.pop(LOGIN_CHALLENGE, None)
         login(request, user, backend=challenge["backend"])
         request.session[SESSION_VERSION_KEY] = challenge["version"]
-    cache.delete(challenge["throttle_key"])
+    if account_key := challenge.get("throttle_account"):
+        reset("login-account", account_key)
     return JsonResponse({"user": user_data(user), "csrf": get_token(request)})
 
 

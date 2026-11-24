@@ -8,7 +8,8 @@ from django.db.models.functions import Cast, TruncDate
 from django.http import HttpResponse, JsonResponse
 from django.utils import timezone
 
-from .models import CustomerCollectionRefund, Payment, PaymentReconciliation, ReturnPayment, Sale, SaleReturn, Shift
+from .audit import record_audit
+from .models import AuditEvent, CustomerCollectionRefund, Payment, PaymentReconciliation, ReturnPayment, Sale, SaleReturn, Shift
 from .views import ZERO, body, endpoint, error, money, pending_payment_voids, string
 
 
@@ -93,6 +94,8 @@ def confirm_payment(request, payment_id):
             return error("Esta referencia ya se usó para un pago de la misma cuenta.", 409)
         payment.pending = False
         payment.save(update_fields=["pending"])
+        record_audit(AuditEvent.Action.PAYMENT_RECONCILED, request.user, payment.sale_id,
+                     f"Venta #{payment.sale_id}", f"Conciliación #{record.pk} · RD$ {payment.amount:.2f}")
         return JsonResponse({"id": record.id}, status=201)
 
 

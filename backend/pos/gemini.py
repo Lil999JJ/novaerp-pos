@@ -3,7 +3,7 @@ import json
 import re
 
 from django.conf import settings
-from django.core.cache import cache
+from .rate_limits import allow
 
 
 MAX_RESPONSE = 256 * 1024
@@ -58,10 +58,4 @@ def clean_text(value, limit):
 
 
 def allow_extraction(user):
-    key = f"invoice-ai:{user.pk}"
-    cache.add(key, 0, 60)
-    try:
-        return cache.incr(key) <= 5
-    except ValueError:
-        cache.add(key, 1, 60)
-        return True
+    return allow("ai", user.pk, 5, 60)

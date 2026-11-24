@@ -8,6 +8,12 @@ class UserSessionVersion(models.Model):
     version = models.UUIDField(editable=False)
 
 
+class RateWindow(models.Model):
+    key = models.CharField(primary_key=True, max_length=64)
+    attempts = models.PositiveIntegerField(default=1)
+    expires_at = models.DateTimeField(db_index=True)
+
+
 class PasswordRecovery(models.Model):
     user = models.OneToOneField(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, primary_key=True)
     token_digest = models.CharField(max_length=64, editable=False)
@@ -36,6 +42,7 @@ class AuditEvent(models.Model):
         MFA_RESET = "mfa_reset", "MFA restablecido desde la consola"
         SALE_RETURNED = "sale_returned", "Devolución registrada"
         PAYMENT_VOIDED = "payment_voided", "Anulación de venta con pago pendiente"
+        PAYMENT_RECONCILED = "payment_reconciled", "Pago conciliado"
         STOCK_ADJUSTED = "stock_adjusted", "Ajuste de existencias aplicado"
         PAYABLE_CREATED = "payable_created", "Cuenta por pagar registrada"
         PAYABLE_PAYMENT = "payable_payment", "Abono a proveedor registrado"

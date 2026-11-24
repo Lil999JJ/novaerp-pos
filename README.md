@@ -180,12 +180,54 @@ el detalle de un rango.
 
 ## Despliegue
 
-La arquitectura prevista usa Cloudflare Pages para React, Render para Django
-y PostgreSQL en Supabase. La API necesita `DJANGO_SECRET_KEY`,
-`DJANGO_ALLOWED_HOSTS`, `DJANGO_TRUSTED_ORIGINS` y `DATABASE_URL` en el servidor.
-El frontend espera una ruta `/api` del mismo origen. En Pages, configura el
-proxy HTTPS de esa ruta hacia Render antes de desplegar. Conserva las
-credenciales en el entorno del backend.
+### PostgreSQL en Supabase
+
+Usa un esquema privado `novaerp` para las tablas de Django. En el proyecto de
+Supabase, crea el esquema y limita su acceso desde los roles de la API.
+
+```sql
+CREATE SCHEMA IF NOT EXISTS novaerp;
+REVOKE ALL ON SCHEMA novaerp FROM PUBLIC, anon, authenticated, service_role;
+```
+
+En **Connect → Session pooler**, obtén la URI PostgreSQL. Para producción,
+usa un rol dedicado con acceso al esquema y permisos para las migraciones.
+Guarda la URI en `DATABASE_URL` en Render y configura
+`NOVAERP_DB_SCHEMA=novaerp`. Django establece el esquema en cada conexión.
+Puedes usar `sslmode=verify-full` con el certificado CA de Supabase.
+
+### Django en Render
+
+- Configura `DJANGO_DEBUG=0`, `DJANGO_SECRET_KEY`, `NOVAERP_MFA_KEY`
+  y `NOVAERP_EDGE_SECRET` como variables de entorno del servidor. Genera
+  una clave Fernet con `Fernet.generate_key().decode("ascii")` y conserva
+  una copia protegida para recuperar los autenticadores.
+- Usa el hostname de Render en `DJANGO_ALLOWED_HOSTS` y la URL pública HTTPS
+  de Pages en `DJANGO_TRUSTED_ORIGINS`.
+- Instala el archivo `backend/requirements.txt`. Ejecuta
+  `python backend/manage.py migrate` y `python backend/manage.py setup_roles`
+  una vez por despliegue antes de iniciar la nueva versión. Inicia el servicio con
+  `gunicorn --chdir backend wsgi:application`.
+- Antes de abrir el sistema, crea un superusuario y activa su autenticador en
+  el primer inicio de sesión. Guarda los códigos de respaldo fuera del navegador.
+- Configura `GEMINI_API_KEY` solo en Django si habilitas el asistente. Usa
+  una clave nueva si la anterior fue compartida.
+- Ejecuta `python backend/manage.py prune_rate_windows` periódicamente
+  para eliminar contadores vencidos y `python backend/manage.py clearsessions`
+  para retirar sesiones expiradas.
+
+### React en Cloudflare Pages
+
+Configura `frontend` como directorio raíz, `pnpm build` como comando y
+`dist` como salida. La Pages Function reenvía `/api` a
+`NOVAERP_API_ORIGIN` (la URL HTTPS de Render). Configura el mismo
+`NOVAERP_EDGE_SECRET` como secreto de la función y del servidor Django.
+El frontend accede a los datos mediante la API de Django.
+
+Antes de operar, guarda una copia de PostgreSQL en almacenamiento privado y
+prueba restaurarla en una base aislada. Puedes exportar el esquema con
+`pg_dump --format=custom --schema=novaerp` usando las credenciales de PostgreSQL
+de forma segura. Guarda la copia y las claves del servidor por separado.
 
 El catálogo es compartido y los turnos son por cajero. Depósitos y
 transferencias entran como pendientes. Finanzas puede confirmarlos en
@@ -228,8 +270,7 @@ Los tickets de venta y comprobantes de devolución ofrecen papel térmico de
 PDF para imprimirlo desde el visor o usa **Descargar PDF** para guardar el
 archivo.
 
-Sucursales, MFA, emparejamiento entre celular y PC e IA quedan para entregas
-posteriores.
+Sucursales y emparejamiento entre celular y PC quedan para entregas posteriores.
 
 En **Ventas → Ver ticket → Devoluciones y anulaciones**, Supervisión puede registrar
 devoluciones con un turno abierto, indicar los productos que regresan a

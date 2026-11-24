@@ -8,7 +8,7 @@ from django.contrib.auth.models import Group, Permission, User
 from django.core.management import call_command
 from django.test import TestCase
 
-from .models import Payment, PaymentReconciliation, Sale, Shift
+from .models import AuditEvent, Payment, PaymentReconciliation, Sale, Shift
 
 
 class FinanceTests(TestCase):
@@ -56,6 +56,8 @@ class FinanceTests(TestCase):
         self.assertEqual(replay.json(), saved.json())
         self.assertEqual(self.confirm(bank_reference="OTRA").status_code, 409)
         self.assertEqual(PaymentReconciliation.objects.count(), 1)
+        event = AuditEvent.objects.get(action=AuditEvent.Action.PAYMENT_RECONCILED)
+        self.assertEqual(event.actor_user_id, self.user.pk)
         self.assertEqual(self.client.get("/api/reconciliation/").json()["payments"], [])
         confirmed = self.client.get("/api/reconciliation/", {"status": "confirmed"}).json()["payments"][0]
         self.assertEqual(confirmed["confirmed_by"], self.user.username)

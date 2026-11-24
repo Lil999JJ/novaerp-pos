@@ -27,7 +27,6 @@ export function AdminMfaSettings({ csrf, enabled, onEnabled }: {
         const result = await api<{ backup_codes: string[] }>('mfa/enable/', csrf, { code: form.get('code') })
         setPending(undefined)
         setBackupCodes(result.backup_codes)
-        onEnabled()
         notify('Verificación en dos pasos activada.')
       }
     } catch (failure) {
@@ -47,7 +46,11 @@ export function AdminMfaSettings({ csrf, enabled, onEnabled }: {
     {backupCodes ? <>
       <p role="status">Verificación activada. Guarda estos códigos de respaldo en un lugar seguro. Cada código funciona una vez.</p>
       <ul>{backupCodes.map((code) => <li key={code}><code>{code}</code></li>)}</ul>
-      <button className="primary" type="button" onClick={() => { setBackupCodes(undefined); setOpen(false) }}>Ya guardé los códigos</button>
+      <button className="primary" type="button" onClick={() => {
+        setBackupCodes(undefined)
+        setOpen(false)
+        onEnabled()
+      }}>Ya guardé los códigos</button>
     </> : <form className="finance-filters" key={pending ? 'code' : 'password'} onSubmit={(event) => void submit(event)}>
         {pending ? <>
           <p>Agrega una cuenta basada en tiempo en tu app autenticadora con el nombre NovaERP ({pending.username}) y esta clave.</p>

@@ -32,6 +32,7 @@ import './Register.css'
 import './Operations.css'
 
 type User = {
+  mfa_setup_required?: boolean
   name: string; manage_users: boolean; mfa_enabled: boolean; manage_inventory: boolean; change_products: boolean; sell: boolean; view_sales: boolean; view_shift_closings: boolean; view_audit_log: boolean
   view_customers: boolean; add_customer: boolean; change_customer: boolean
   view_quotes: boolean; add_quote: boolean
@@ -212,7 +213,7 @@ function App() {
     void api<Session>('session').then(setSession).catch((err) => setError(message(err)))
   }, [])
   useEffect(() => {
-    if (!user) return
+    if (!user || user.mfa_setup_required) return
     void loadProducts(user).then((data) => {
       setProducts(data.products)
       setCatalogState('ready')
@@ -547,6 +548,23 @@ function App() {
       </form>
     </main>
   )
+
+  if (user.mfa_setup_required && csrf) return <main className="login">
+    <div className="login-brand"><span className="brand-mark">N</span> NovaERP</div>
+    <section className="login-form">
+      <h1>Protege tu cuenta</h1>
+      <p>Configura la verificación en dos pasos para acceder a Administración y al resto del sistema.</p>
+      {error && <p className="alert" role="alert">{error}</p>}
+      <AdminMfaSettings csrf={csrf} enabled={false} onEnabled={() =>
+        setSession((current) => current?.user
+          ? { ...current, user: { ...current.user, mfa_enabled: true, mfa_setup_required: false } } : current)
+      } />
+      <button type="button" disabled={busy} onClick={() => void perform(async () => {
+        setSession(await api<Session>('logout', csrf, {}))
+        clearNotices()
+      })}>Cerrar sesión</button>
+    </section>
+  </main>
 
   const modules: { title: string; items: { label: Page; icon: typeof Store; visible: boolean }[] }[] = [
     { title: 'Operación', items: [

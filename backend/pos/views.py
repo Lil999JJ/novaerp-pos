@@ -9,7 +9,7 @@ from uuid import UUID
 
 from django.contrib.auth import authenticate, login, logout
 from django.contrib.auth.models import User
-from django.core.cache import cache
+from django.conf import settings
 from django.core.exceptions import RequestDataTooBig, ValidationError
 from django.core.paginator import InvalidPage, Paginator
 from django.core.validators import validate_email
@@ -27,6 +27,7 @@ from .models import (
     Quote, QuoteLine, ReturnPayment, Sale, SaleLine, Shift, StockMovement,
 )
 from .session_access import SESSION_VERSION_KEY, session_version
+from .rate_limits import allow, client_address, reset
 
 CENT = Decimal("0.01")
 ZERO = Decimal("0.00")
@@ -47,7 +48,11 @@ def csrf_rejected(request, reason=""):
     return error("La sesión cambió. Recarga la página e inténtalo de nuevo.", 403)
 
 
-def endpoint(*methods, public=False):
+def admin_mfa_required(user):
+    return settings.NOVAERP_REQUIRE_ADMIN_MFA and user.is_superuser and not AdministratorMFA.objects.filter(user=user).exists()
+
+
+def endpoint(*methods, public=False, allow_mfa_setup=False):
     def decorate(view):
         @wraps(view)
         def wrapped(request, *args, **kwargs):
@@ -56,6 +61,8 @@ def endpoint(*methods, public=False):
                 response["Allow"] = ", ".join(methods)
             elif not public and not request.user.is_authenticated:
                 response = error("Inicia sesión.", 401)
+            elif not allow_mfa_setup and not public and admin_mfa_required(request.user):
+                response = error("Configura la verificación en dos pasos para continuar.", 403)
             else:
                 try:
                     response = view(request, *args, **kwargs)
@@ -98,6 +105,7 @@ def user_data(user):
         "name": user.get_full_name() or user.get_username(),
         "manage_users": user.is_superuser,
         "mfa_enabled": user.is_superuser and AdministratorMFA.objects.filter(user=user).exists(),
+        "mfa_setup_required": admin_mfa_required(user),
         "manage_inventory": user.has_perm("pos.add_product"),
         "change_products": user.has_perm("pos.change_product"),
         "sell": user.has_perm("pos.add_sale"),
@@ -147,16 +155,8 @@ def sign_in(request):
     data = body(request)
     username = string(data["username"], 150)
     password = string_password(data["password"])
-    ip = request.META.get("REMOTE_ADDR", "")
-    # The local cache is adequate for the single-process pilot.
-    key = "login:" + hashlib.sha256(f"{ip}:{username.casefold()}".encode()).hexdigest()
-    cache.add(key, 0, 300)
-    try:
-        attempts = cache.incr(key)
-    except ValueError:
-        cache.set(key, 1, 300)
-        attempts = 1
-    if attempts > 8:
+    account_key = username.casefold()
+    if not allow("login-origin", client_address(request), 40, 300) or not allow("login-account", account_key, 8, 300):
         return error("Demasiados intentos. Espera cinco minutos.", 429)
     user = authenticate(request, username=username, password=password)
     if user is None:
@@ -170,12 +170,12 @@ def sign_in(request):
             logout(request)
             request.session[LOGIN_CHALLENGE] = {
                 "user": current.pk, "backend": user.backend, "auth_hash": current.get_session_auth_hash(),
-                "version": version, "expires": stage_expiry(), "throttle_key": key,
+                "version": version, "expires": stage_expiry(), "throttle_account": account_key,
             }
             return JsonResponse({"user": None, "csrf": get_token(request), "mfa_required": True})
         login(request, current, backend=user.backend)
         request.session[SESSION_VERSION_KEY] = version
-    cache.delete(key)
+    reset("login-account", account_key)
     return JsonResponse({"user": user_data(current), "csrf": get_token(request)})
 
 
@@ -185,7 +185,7 @@ def string_password(value):
     return value
 
 
-@endpoint("POST")
+@endpoint("POST", allow_mfa_setup=True)
 def sign_out(request):
     logout(request)
     return JsonResponse({"user": None, "csrf": get_token(request)})
