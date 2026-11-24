@@ -117,6 +117,7 @@ function App() {
   const [catalogFilter, setCatalogFilter] = useState('active')
   const [movementProduct, setMovementProduct] = useState<Product>()
   const [mobileMenu, setMobileMenu] = useState(false)
+  const registerMenu = useRef<HTMLDialogElement>(null)
   const [showCloseShift, setShowCloseShift] = useState(false)
   const [showCashMovement, setShowCashMovement] = useState(false)
   const [cashAttempt, setCashAttempt] = useState<CashMovementRequest>()
@@ -394,6 +395,7 @@ function App() {
   }
 
   function navigate(nextPage: Page) {
+    registerMenu.current?.close()
     setQuery('')
     setError('')
     setNotice('')
@@ -492,25 +494,7 @@ function App() {
   ]
   const initials = user.name.trim().split(/\s+/).slice(0, 2).map((part) => part.charAt(0)).join('').toUpperCase()
   const editingProduct = productForm === 'new' ? undefined : productForm
-
-  return (
-    <div className={page === 'Caja' ? 'shell cashier-shell' : 'shell'} data-theme={page === 'Caja' ? registerTheme : undefined}>
-      <aside className={mobileMenu ? 'sidebar menu-expanded' : 'sidebar'}>
-        <div className="sidebar-head">
-          <div className="brand"><span className="brand-mark"><Boxes size={21} aria-hidden="true" /></span> NovaERP
-            {page === 'Caja' && <span className="register-brand-page">Caja</span>}
-          </div>
-          {page === 'Caja' && <div className="register-themes" role="group" aria-label="Apariencia de Caja">
-            <button type="button" aria-pressed={registerTheme === 'light'} onClick={() => changeRegisterTheme('light')}>
-              <Sun size={15} aria-hidden="true" />Claro
-            </button>
-            <button type="button" aria-pressed={registerTheme === 'dark'} onClick={() => changeRegisterTheme('dark')}>
-              <Moon size={15} aria-hidden="true" />Oscuro
-            </button>
-          </div>}
-          <button className="mobile-menu-button" type="button" aria-expanded={mobileMenu} aria-controls="app-modules"
-            onClick={() => setMobileMenu((open) => !open)}><Menu size={18} aria-hidden="true" /> Módulos</button>
-        </div>
+  const moduleLinks = <>
         <nav id="app-modules" aria-label="Módulos">
           {modules.map(({ title, items }) => items.some((item) => item.visible) && (
             <div className="nav-group" key={title}>
@@ -543,6 +527,53 @@ function App() {
             setCatalogState('loading')
           })}><LogOut size={18} aria-hidden="true" /></button>
         </div>
+  </>
+
+  return (
+    <div className={page === 'Caja' ? 'shell cashier-shell' : 'shell'} data-theme={page === 'Caja' ? registerTheme : undefined}>
+      <aside className={mobileMenu ? 'sidebar menu-expanded' : 'sidebar'}>
+        <div className="sidebar-head">
+          {page === 'Caja' && <button className="mobile-menu-button register-menu-trigger" type="button"
+            aria-label="Módulos" aria-haspopup="dialog" aria-expanded={mobileMenu} aria-controls="register-menu"
+            onClick={(event) => {
+              const dialog = registerMenu.current
+              if (!dialog || dialog.open) return
+              dialog.classList.toggle('with-motion', event.detail > 0)
+              dialog.showModal()
+              setMobileMenu(true)
+            }}><Menu size={19} aria-hidden="true" /><span>Módulos</span></button>}
+          <div className="brand"><span className="brand-mark"><Boxes size={21} aria-hidden="true" /></span> NovaERP
+            {page === 'Caja' && <span className="register-brand-page">Caja</span>}
+          </div>
+          {page === 'Caja' ? <div className="register-themes" role="group" aria-label="Apariencia de Caja">
+            <button type="button" aria-pressed={registerTheme === 'light'} onClick={() => changeRegisterTheme('light')}>
+              <Sun size={15} aria-hidden="true" />Claro
+            </button>
+            <button type="button" aria-pressed={registerTheme === 'dark'} onClick={() => changeRegisterTheme('dark')}>
+              <Moon size={15} aria-hidden="true" />Oscuro
+            </button>
+          </div> : <button className="mobile-menu-button" type="button" aria-expanded={mobileMenu} aria-controls="app-modules"
+            onClick={() => setMobileMenu((open) => !open)}><Menu size={18} aria-hidden="true" /> Módulos</button>}
+        </div>
+        {page === 'Caja' ? <dialog ref={registerMenu} className="register-drawer" id="register-menu"
+          aria-labelledby="register-menu-title" onClose={() => setMobileMenu(false)}
+          onCancel={(event) => event.currentTarget.classList.remove('with-motion')}
+          onClick={(event) => {
+            if (event.target !== event.currentTarget) return
+            const bounds = event.currentTarget.getBoundingClientRect()
+            if (event.clientX < bounds.left || event.clientX >= bounds.right) event.currentTarget.close()
+          }}>
+          <div className="register-drawer-header">
+            <h2 id="register-menu-title">Módulos</h2>
+            <button type="button" autoFocus aria-label="Cerrar menú" onClick={(event) => {
+              const dialog = registerMenu.current
+              if (!dialog) return
+              dialog.classList.toggle('with-motion', event.detail > 0)
+              dialog.close()
+            }}><X size={19} aria-hidden="true" /></button>
+          </div>
+          {moduleLinks}
+        </dialog> : moduleLinks}
       </aside>
       <main className={page === 'Caja' ? 'workspace register-workspace' : 'workspace'}>
         <header className="heading">

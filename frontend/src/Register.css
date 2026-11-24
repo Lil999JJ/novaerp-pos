@@ -182,7 +182,7 @@ a.button-link { color: #203f4d; border-color: #b9cad1; }
   .sidebar .brand { padding-inline: 0; font-size: 1.12rem; }
   .sidebar .brand-mark { width: 32px; height: 32px; }
   .sidebar .mobile-menu-button { display: flex; padding-inline: 9px; }
-  .sidebar:not(.menu-expanded) nav, .sidebar:not(.menu-expanded) .account { display: none; }
+  .sidebar:not(.menu-expanded) > :is(nav,.account) { display: none; }
   .sidebar nav { display: grid; gap: 7px; }
   .nav-group { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .nav-group p { grid-column: 1 / -1; padding: 0 8px; }
@@ -290,13 +290,55 @@ a.button-link { color: #203f4d; border-color: #b9cad1; }
 .cashier-shell .brand-mark { width: 32px; height: 32px; border-radius: 6px; background: var(--app-accent); color: var(--app-white); }
 .register-brand-page { border-inline-start: 1px solid var(--app-line); color: var(--app-muted); padding-inline-start: 10px; font-size: .8rem; font-weight: 500; }
 .cashier-shell .sidebar .mobile-menu-button { display: flex; min-height: 44px; padding-inline: 8px; }
-.cashier-shell .sidebar:not(.menu-expanded) :is(nav,.account) { display: none; }
-.cashier-shell .sidebar nav { grid-template-columns: repeat(auto-fit,minmax(min(100%, 180px),1fr)); gap: 12px; }
+.cashier-shell .register-drawer nav { gap: 14px; }
 .cashier-shell .nav-group { grid-template-columns: minmax(0,1fr); align-content: start; }
 .cashier-shell .sidebar :is(button,.nav-group button,.nav-group p,.account button) { color: var(--app-ink); }
 .cashier-shell .sidebar :is(button:hover,button[aria-current]) { background: var(--app-accent-wash); color: var(--app-accent-strong); }
 .cashier-shell .sidebar button:focus-visible { outline-color: var(--app-accent); }
 .cashier-shell .account { border-color: var(--app-line); }
+.register-drawer {
+  position: fixed;
+  inset: 0 auto 0 0;
+  width: min(320px, calc(100% - 32px));
+  max-width: none;
+  height: 100dvh;
+  max-height: none;
+  margin: 0;
+  padding: 0 16px max(14px, env(safe-area-inset-bottom));
+  overflow: auto;
+  overscroll-behavior: contain;
+  border: 0;
+  border-inline-end: 1px solid var(--app-line);
+  background: var(--register-surface);
+  color: var(--app-ink);
+  transform: translateX(-100%);
+}
+.register-drawer[open] { display: flex; flex-direction: column; gap: 13px; transform: translateX(0); }
+.register-drawer::backdrop { background: #101b19a6; opacity: 0; }
+.register-drawer[open]::backdrop { opacity: 1; }
+html:has(.register-drawer[open]) { overflow: hidden; scrollbar-gutter: stable; }
+.register-drawer-header {
+  position: sticky; inset-block-start: 0; z-index: 1;
+  display: flex; justify-content: space-between; align-items: center; gap: 12px;
+  padding: max(12px, env(safe-area-inset-top)) 0 10px;
+  border-bottom: 1px solid var(--app-line);
+  background: var(--register-surface);
+}
+.register-drawer-header button { display: grid; place-items: center; padding: 0; width: 44px; min-height: 44px; }
+.cashier-shell .register-drawer .nav-group button { min-height: 44px; }
+@media (prefers-reduced-motion: no-preference) {
+  .register-drawer.with-motion {
+    --drawer-ease: cubic-bezier(.32,.72,0,1);
+    transition: transform 230ms var(--drawer-ease), display 230ms allow-discrete, overlay 230ms allow-discrete;
+  }
+  .register-drawer.with-motion::backdrop {
+    transition: opacity 230ms ease-out, display 230ms allow-discrete, overlay 230ms allow-discrete;
+  }
+  @starting-style {
+    .register-drawer.with-motion[open] { transform: translateX(-100%); }
+    .register-drawer.with-motion[open]::backdrop { opacity: 0; }
+  }
+}
 .register-themes { display: flex; gap: 2px; margin-inline-start: auto; padding: 2px; border: 1px solid var(--app-line); border-radius: 8px; background: var(--app-ground); }
 .cashier-shell .register-themes button { display: flex; align-items: center; gap: 5px; min-height: 38px; padding: 4px 8px; font-size: .8rem; }
 .cashier-shell .register-themes button[aria-pressed="true"] { background: var(--register-surface); color: var(--app-accent-strong); border-color: var(--app-line); }
@@ -327,6 +369,8 @@ a.button-link { color: #203f4d; border-color: #b9cad1; }
   .cashier-shell .sidebar-head { gap: 6px; flex-wrap: wrap; }
   .register-brand-page { display: none; }
   .cashier-shell .sidebar .mobile-menu-button { font-size: .8rem; padding-inline: 4px; }
+  .cashier-shell .register-menu-trigger { min-width: 44px; justify-content: center; }
+  .register-menu-trigger span { display: none; }
   .cashier-shell .register-themes button { min-height: 44px; padding-inline: 5px; }
 }
 @media print {
