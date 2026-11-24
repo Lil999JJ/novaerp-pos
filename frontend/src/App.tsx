@@ -118,8 +118,8 @@ function App() {
   const [showProductImport, setShowProductImport] = useState(false)
   const [catalogFilter, setCatalogFilter] = useState('active')
   const [movementProduct, setMovementProduct] = useState<Product>()
-  const [mobileMenu, setMobileMenu] = useState(false)
-  const registerMenu = useRef<HTMLDialogElement>(null)
+  const [menuOpen, setMenuOpen] = useState(false)
+  const moduleMenu = useRef<HTMLDialogElement>(null)
   const [showOpenShift, setShowOpenShift] = useState(false)
   const [showCheckout, setShowCheckout] = useState(false)
   const [creditDueOn, setCreditDueOn] = useState('')
@@ -135,7 +135,6 @@ function App() {
   const csrf = session?.csrf
   const canScan = page === 'Caja' && Boolean(shift) && !busy && !attemptFailed && !checkoutQuote
   const inventoryPage = page === 'Inventario' || page === 'Reporte de inventario'
-  const themedPage = page === 'Caja' || page === 'Ventas' || inventoryPage
 
   useEffect(() => {
     function consumeLink() {
@@ -430,14 +429,14 @@ function App() {
   }
 
   function navigate(nextPage: Page) {
-    registerMenu.current?.close()
+    moduleMenu.current?.close()
     setQuery('')
     setError('')
     setReceipt(undefined)
     setMovementProduct(undefined)
     setProductForm(undefined)
     setShowProductImport(false)
-    setMobileMenu(false)
+    setMenuOpen(false)
     setShowOpenShift(false)
     setShowCloseShift(false)
     setShowCheckout(false)
@@ -562,7 +561,7 @@ function App() {
             setProductForm(undefined)
             setShowProductImport(false)
             setCatalogFilter('active')
-            setMobileMenu(false)
+            setMenuOpen(false)
             setShowCloseShift(false)
             setShowCashMovement(false)
             setCashAttempt(undefined)
@@ -572,54 +571,53 @@ function App() {
   </>
 
   return (
-    <div className={themedPage ? 'shell cashier-shell' : 'shell'} data-theme={themedPage ? registerTheme : undefined}>
-      <aside className={mobileMenu ? 'sidebar menu-expanded' : 'sidebar'}>
+    <div className="shell" data-theme={registerTheme}>
+      <aside className="sidebar">
         <div className="sidebar-head">
-          {themedPage && <button className="mobile-menu-button register-menu-trigger" type="button"
-            aria-label="Módulos" aria-haspopup="dialog" aria-expanded={mobileMenu} aria-controls="register-menu"
+          <button className="app-menu-trigger" type="button"
+            aria-label="Módulos" aria-haspopup="dialog" aria-expanded={menuOpen} aria-controls="app-menu"
             onClick={(event) => {
-              const dialog = registerMenu.current
+              const dialog = moduleMenu.current
               if (!dialog || dialog.open) return
               dialog.classList.toggle('with-motion', event.detail > 0)
               dialog.showModal()
-              setMobileMenu(true)
-            }}><Menu size={19} aria-hidden="true" /><span>Módulos</span></button>}
+              setMenuOpen(true)
+            }}><Menu size={19} aria-hidden="true" /><span>Módulos</span></button>
           <div className="brand"><span className="brand-mark"><Boxes size={21} aria-hidden="true" /></span> NovaERP
-            {themedPage && <span className="register-brand-page">{page}</span>}
+            <span className="app-brand-page">{page}</span>
           </div>
-          {themedPage ? <div className="register-themes" role="group" aria-label="Apariencia">
+          <div className="app-themes" role="group" aria-label="Apariencia">
             <button type="button" aria-pressed={registerTheme === 'light'} onClick={() => changeRegisterTheme('light')}>
               <Sun size={15} aria-hidden="true" />Claro
             </button>
             <button type="button" aria-pressed={registerTheme === 'dark'} onClick={() => changeRegisterTheme('dark')}>
               <Moon size={15} aria-hidden="true" />Oscuro
             </button>
-          </div> : <button className="mobile-menu-button" type="button" aria-expanded={mobileMenu} aria-controls="app-modules"
-            onClick={() => setMobileMenu((open) => !open)}><Menu size={18} aria-hidden="true" /> Módulos</button>}
+          </div>
         </div>
-        {themedPage ? <dialog ref={registerMenu} className="register-drawer" id="register-menu"
-          aria-labelledby="register-menu-title" onClose={() => setMobileMenu(false)}
+        <dialog ref={moduleMenu} className="app-drawer" id="app-menu"
+          aria-labelledby="app-menu-title" onClose={() => setMenuOpen(false)}
           onCancel={(event) => event.currentTarget.classList.remove('with-motion')}
           onClick={(event) => {
             if (event.target !== event.currentTarget) return
             const bounds = event.currentTarget.getBoundingClientRect()
             if (event.clientX < bounds.left || event.clientX >= bounds.right) event.currentTarget.close()
           }}>
-          <div className="register-drawer-header">
-            <h2 id="register-menu-title">Módulos</h2>
+          <div className="app-drawer-header">
+            <h2 id="app-menu-title">Módulos</h2>
             <button type="button" autoFocus aria-label="Cerrar menú" onClick={(event) => {
-              const dialog = registerMenu.current
+              const dialog = moduleMenu.current
               if (!dialog) return
               dialog.classList.toggle('with-motion', event.detail > 0)
               dialog.close()
             }}><X size={19} aria-hidden="true" /></button>
           </div>
           {moduleLinks}
-        </dialog> : moduleLinks}
+        </dialog>
       </aside>
       <main key={page} className={page === 'Caja' ? 'module-enter workspace operations-workspace register-workspace'
         : page === 'Ventas' ? 'module-enter workspace operations-workspace sales-workspace'
-        : inventoryPage ? 'module-enter workspace operations-workspace inventory-workspace' : 'module-enter workspace'}>
+        : inventoryPage ? 'module-enter workspace operations-workspace inventory-workspace' : 'module-enter workspace operations-workspace'}>
         <header className="heading">
           <div><h1>{page}</h1></div>
           {page === 'Inventario' && user.manage_inventory && <div className="document-actions">
