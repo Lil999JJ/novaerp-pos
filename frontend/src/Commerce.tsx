@@ -1,7 +1,9 @@
 import { useToast } from './toast-context'
+import { ChevronRight, FileText, Pencil, Plus, Printer, Search, Sparkles, Store, X } from 'lucide-react'
 import { FloatingForm } from './FloatingForm'
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { api, message } from './api'
+import './Commerce.css'
 
 export type Customer = {
   id: number; name: string; document: string | null; email: string; phone: string
@@ -22,6 +24,9 @@ const currency = new Intl.NumberFormat('es-DO', { style: 'currency', currency: '
 const dateOnly = new Intl.DateTimeFormat('es-DO', { dateStyle: 'medium', timeZone: 'UTC' })
 const amount = (value: string) => currency.format(Number(value))
 const expiry = (value: string) => dateOnly.format(new Date(value))
+const quoteStates = { current: 'Vigente', expired: 'Vencida', sold: 'Convertida' } as const
+const quoteFilters = { all: 'Todas', current: 'Vigentes', expired: 'Vencidas', sold: 'Convertidas' } as const
+const quoteStatus = (quote: QuoteSummary) => quote.sale_id ? 'sold' : quote.expired ? 'expired' : 'current'
 function useDirectorySearch(directory: Directory, search: string, enabled = true, revision = 0) {
   const [result, setResult] = useState<{ search: string; customers: Customer[]; error: string }>()
   useEffect(() => {
@@ -90,6 +95,9 @@ export function CustomersPage({ csrf, canAdd, canEdit, directory = 'customers' }
   const [revision, setRevision] = useState(0)
   const { customers, error, ready } = useDirectorySearch(directory, search, true, revision)
   const [editor, setEditor] = useState<Customer | 'new' | null>(null)
+  const [contactId, setContactId] = useState<number>()
+  const contactHeading = useRef<HTMLHeadingElement>(null)
+  const contactTrigger = useRef<HTMLButtonElement>(null)
   const [busy, setBusy] = useState(false)
   const [formError, setFormError] = useState('')
   const { notify } = useToast()
@@ -100,6 +108,12 @@ export function CustomersPage({ csrf, canAdd, canEdit, directory = 'customers' }
   const label = directory === 'suppliers' ? 'Proveedor' : 'Cliente'
   const singular = label.toLowerCase()
   const plural = directory === 'suppliers' ? 'proveedores' : 'clientes'
+  const contact = customers.find((entry) => entry.id === contactId)
+  const visibleContactId = contact?.id
+
+  useEffect(() => {
+    if (visibleContactId !== undefined) contactHeading.current?.focus()
+  }, [visibleContactId])
 
   function selectEditor(customer: Customer | 'new' | null) {
     setEditor(customer)
@@ -167,15 +181,17 @@ export function CustomersPage({ csrf, canAdd, canEdit, directory = 'customers' }
           <div className="document-actions">
             <button className="primary" disabled={busy}>{busy ? 'Analizando…' : 'Analizar con Gemini'}</button>
             {existing && <button type="button" disabled={busy} onClick={() => {
-              if (canEdit) selectEditor(existing)
-              else { setSearch(existing.document ?? existing.name); selectEditor(null) }
+              setSearch(existing.document ?? existing.name)
+              setContactId(existing.id)
+              contactTrigger.current = null
+              selectEditor(null)
             }}>Consultar ficha existente</button>}
             <button type="button" disabled={busy} onClick={() => selectEditor(null)}>Cancelar</button>
           </div>
         </form>
       </FloatingForm>}
       {editor && <FloatingForm title={(editing ? 'Editar ' : 'Nuevo ') + singular} busy={busy} onClose={() => selectEditor(null)}>
-        <form className="panel" onSubmit={save} key={editing?.id ?? 'new'}>
+        <form className="panel contact-editor" onSubmit={save} key={editing?.id ?? 'new'}>
           {suggested && <p>Confirma los datos del borrador antes de guardar.</p>}
           <ContactInputs initial={editing ?? suggested} />
           {formError && <p className="alert" role="alert">{formError}</p>}
@@ -185,28 +201,67 @@ export function CustomersPage({ csrf, canAdd, canEdit, directory = 'customers' }
           </div>
         </form>
       </FloatingForm>}
-      <section className="panel">
-        <div className="section-actions">
-          <label>Buscar {plural}<input value={search} maxLength={140}
-            placeholder={directory === 'suppliers' ? 'Nombre o documento' : 'Nombre, documento o correo'}
-            onChange={(event) => setSearch(event.target.value)} /></label>
-          {canAdd && <div className="document-actions">
-            <button className="primary" disabled={busy} onClick={() => selectEditor('new')}>Nuevo {singular}</button>
-            <button disabled={busy} onClick={() => { selectEditor(null); setAssisting(true) }}>Preparar con IA</button>
-          </div>}
-        </div>
-        {error && <p className="alert" role="alert">{error}</p>}
-        {customers.length > 0 ? <div className="table-wrap"><table>
-          <thead><tr><th>{label}</th><th>Documento</th><th>Contacto</th>{canEdit && <th aria-label="Acciones" />}</tr></thead>
-          <tbody>{customers.map((entry) => (
-            <tr key={entry.id}>
-              <td><strong>{entry.name}</strong></td><td>{entry.document ?? '—'}</td>
-              <td>{entry.email || '—'}{entry.phone && <small>{entry.phone}</small>}</td>
-              {canEdit && <td><button disabled={busy} aria-label={'Editar ' + entry.name} onClick={() => selectEditor(entry)}>Editar</button></td>}
-            </tr>
-          ))}</tbody>
-        </table></div> : !error && <p className="empty">{ready ? 'No encontramos ' + plural + '.' : 'Cargando…'}</p>}
-      </section>
+      <div className="workbench">
+        <section className="panel workbench-list commerce-list" aria-busy={!ready}>
+          <header className="section-actions">
+            <h2>Directorio de {plural}</h2>
+            {canAdd && <div className="document-actions">
+              <button type="button" aria-haspopup="dialog" disabled={busy} onClick={() => { selectEditor(null); setAssisting(true) }}>
+                <Sparkles size={16} aria-hidden="true" /> Preparar con IA
+              </button>
+              <button type="button" className="primary" aria-haspopup="dialog" disabled={busy} onClick={() => selectEditor('new')}>
+                <Plus size={16} aria-hidden="true" /> Nuevo {singular}
+              </button>
+            </div>}
+          </header>
+          <div className="commerce-searchbar">
+            <label htmlFor="directory-search">Buscar {plural}</label>
+            <div className="commerce-search">
+              <Search size={17} aria-hidden="true" />
+              <input id="directory-search" type="search" value={search} maxLength={140}
+                placeholder={directory === 'suppliers' ? 'Nombre o documento' : 'Nombre, documento o correo'}
+                onChange={(event) => { setSearch(event.target.value); setContactId(undefined) }} />
+            </div>
+            {ready && !error && <p className="commerce-result-count" role="status">{customers.length}
+              {' '}{customers.length === 1 ? 'ficha mostrada' : 'fichas mostradas'}</p>}
+          </div>
+          {error && <p className="alert" role="alert">{error}</p>}
+          {customers.length > 0 ? <div className="table-wrap"><table>
+            <thead><tr><th scope="col">{label}</th><th scope="col">Contacto</th><th scope="col" aria-label="Acciones" /></tr></thead>
+            <tbody>{customers.map((entry) => (
+              <tr key={entry.id} data-selected={contactId === entry.id}>
+                <th scope="row"><strong>{entry.name}</strong><small>{entry.document || 'Sin documento'}</small></th>
+                <td>{entry.phone || entry.email || '—'}{entry.phone && entry.email && <small>{entry.email}</small>}</td>
+                <td className="workbench-row-action">
+                  <button type="button" disabled={busy} aria-label={'Ver ficha de ' + entry.name} aria-expanded={contactId === entry.id}
+                    aria-controls={contactId === entry.id ? 'contact-detail' : undefined} onClick={(event) => {
+                      contactTrigger.current = event.currentTarget
+                      setContactId(entry.id)
+                    }}><ChevronRight size={17} aria-hidden="true" /></button>
+                </td>
+              </tr>
+            ))}</tbody>
+          </table></div> : !error && <p className="empty" role="status">{ready
+            ? search.trim() ? 'No encontramos ' + plural + ' con esa búsqueda.' : 'Todavía no hay ' + plural + ' registrados.'
+            : 'Cargando ' + plural + '…'}</p>}
+        </section>
+        {contact && <section className="panel workbench-detail commerce-contact" id="contact-detail" aria-labelledby="contact-title">
+          <header className="section-actions">
+            <h2 ref={contactHeading} tabIndex={-1} id="contact-title">{contact.name}</h2>
+            <button type="button" className="commerce-icon" aria-label="Cerrar ficha" onClick={() => {
+              setContactId(undefined)
+              contactTrigger.current?.focus()
+            }}><X size={18} aria-hidden="true" /></button>
+          </header>
+          <dl className="commerce-contact-fields">
+            <div><dt>RNC o cédula</dt><dd>{contact.document || '—'}</dd></div>
+            <div><dt>Teléfono</dt><dd>{contact.phone || '—'}</dd></div>
+            <div><dt>Correo electrónico</dt><dd>{contact.email || '—'}</dd></div>
+          </dl>
+          {canEdit && <button type="button" className="primary commerce-button" aria-haspopup="dialog"
+            disabled={busy} onClick={() => selectEditor(contact)}><Pencil size={16} aria-hidden="true" /> Editar {singular}</button>}
+        </section>}
+      </div>
     </>
   )
 }
@@ -219,11 +274,13 @@ export function QuotesPage({ csrf, products, canAdd, canSell, onConvert }: {
   const [quotes, setQuotes] = useState<QuoteSummary[]>([])
   const [ready, setReady] = useState(false)
   const [activeQuote, setActiveQuote] = useState<Quote>()
+  const [statusFilter, setStatusFilter] = useState<keyof typeof quoteFilters>('all')
   const [showForm, setShowForm] = useState(false)
   const [customer, setCustomer] = useState<Customer | null>(null)
   const [rows, setRows] = useState([0])
   const nextRow = useRef(1)
   const heading = useRef<HTMLHeadingElement>(null)
+  const quoteTrigger = useRef<HTMLButtonElement>(null)
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
 
@@ -234,7 +291,9 @@ export function QuotesPage({ csrf, products, canAdd, canSell, onConvert }: {
     }).catch((failure) => { if (current) setError(message(failure)) })
     return () => { current = false }
   }, [])
-  useEffect(() => { if (activeQuote) heading.current?.focus() }, [activeQuote])
+  const visibleQuotes = quotes.filter((quote) => statusFilter === 'all' || quoteStatus(quote) === statusFilter)
+  const activeQuoteId = activeQuote?.id
+  useEffect(() => { if (activeQuoteId !== undefined) heading.current?.focus() }, [activeQuoteId])
 
   async function act(operation: () => Promise<void>) {
     setError('')
@@ -264,6 +323,7 @@ export function QuotesPage({ csrf, products, canAdd, canSell, onConvert }: {
         customer_id: customer.id, expires_on: data.get('expires_on'), items,
       })
       setQuotes((current) => [quote, ...current].slice(0, 100))
+      setStatusFilter('all')
       notify('Cotización #' + quote.id + ' registrada.')
       setActiveQuote(quote)
       setShowForm(false)
@@ -278,77 +338,117 @@ export function QuotesPage({ csrf, products, canAdd, canSell, onConvert }: {
     <>
       {error && <p className="alert" role="alert">{error}</p>}
       {showForm && <FloatingForm title="Nueva cotización" busy={busy} error={error} onClose={() => setShowForm(false)}>
-        <form className="panel" onSubmit={createQuote}>
-          <div className="form-grid">
+        <form className="panel quote-editor" onSubmit={createQuote}>
+          <div className="quote-editor-header">
             <CustomerPicker customer={customer} onSelect={setCustomer} />
             <label>Válida hasta<input type="date" name="expires_on" required /></label>
           </div>
-          {rows.map((row) => <div className="quote-line-form" key={row}>
-            <label>Producto<select name={'product-' + row} defaultValue="" required>
-              <option value="" disabled>Selecciona un producto</option>
-              {products.map((product) => <option key={product.id} value={product.id}>
-                {product.name} · {product.sku} · {amount(product.price)}
-              </option>)}
-            </select></label>
-            <label>Cantidad<input name={'quantity-' + row} type="number" min="1" max="10000" defaultValue="1" required /></label>
-            {rows.length > 1 && <button type="button" onClick={() => setRows((current) => current.filter((id) => id !== row))}>Quitar línea</button>}
-          </div>)}
+          <fieldset className="quote-editor-lines">
+            <legend>Productos cotizados</legend>
+            {rows.map((row) => <div className="quote-line-form" key={row}>
+              <label>Producto<select name={'product-' + row} defaultValue="" required>
+                <option value="" disabled>Selecciona un producto</option>
+                {products.map((product) => <option key={product.id} value={product.id}>
+                  {product.name} · {product.sku} · {amount(product.price)}
+                </option>)}
+              </select></label>
+              <label>Cantidad<input name={'quantity-' + row} type="number" min="1" max="10000" defaultValue="1" required /></label>
+              {rows.length > 1 && <button type="button" className="commerce-icon" aria-label="Quitar línea"
+                onClick={() => setRows((current) => current.filter((id) => id !== row))}><X size={17} aria-hidden="true" /></button>}
+            </div>)}
+          </fieldset>
           <div className="document-actions">
-            <button type="button" disabled={rows.length >= 100} onClick={() => {
+            <button type="button" className="commerce-button" disabled={rows.length >= 100 || busy} onClick={() => {
               const row = nextRow.current++
               setRows((current) => [...current, row])
-            }}>Agregar producto</button>
+            }}><Plus size={16} aria-hidden="true" /> Agregar producto</button>
             <button className="primary" disabled={busy || !customer || products.length === 0}>Guardar cotización</button>
             <button type="button" disabled={busy} onClick={() => setShowForm(false)}>Cancelar</button>
           </div>
         </form>
       </FloatingForm>}
-      <section className="panel">
-        <div className="section-actions">
-          <h2>Cotizaciones recientes</h2>
-          {canAdd && !showForm && <button className="primary" disabled={busy} onClick={() => {
-            setCustomer(null); setRows([0]); setActiveQuote(undefined); setError(''); setShowForm(true)
-          }}>Nueva cotización</button>}
-        </div>
-        {quotes.length > 0 ? <div className="table-wrap"><table>
-          <thead><tr><th>Cotización</th><th>Cliente</th><th>Vence</th><th>Estado</th><th className="number">Total</th><th aria-label="Acciones" /></tr></thead>
-          <tbody>{quotes.map((quote) => (
-            <tr key={quote.id}>
-              <td>#{quote.id}</td><td>{quote.customer_name}</td><td>{expiry(quote.expires_on)}</td>
-              <td>{quote.sale_id ? 'Convertida' : quote.expired ? 'Vencida' : 'Vigente'}</td>
-              <td className="number">{amount(quote.total)}</td>
-              <td><button disabled={busy} aria-label={'Ver cotización ' + quote.id} onClick={() => showQuote(quote.id)}>Ver</button></td>
-            </tr>
-          ))}</tbody>
-        </table></div> : !error && <p className="empty">{ready ? 'Todavía no hay cotizaciones.' : 'Cargando cotizaciones…'}</p>}
-      </section>
-      {activeQuote && <section className="panel quote-document">
-        <header className="closing-heading">
-          <div>
-            <h2 tabIndex={-1} ref={heading}>Cotización #{activeQuote.id}</h2>
-            <p>{activeQuote.customer_name} · Válida hasta {expiry(activeQuote.expires_on)}</p>
+      <div className="workbench quote-workbench">
+        <section className="panel workbench-list commerce-list" aria-busy={!ready && !error}>
+          <header className="section-actions">
+            <h2>Cotizaciones recientes</h2>
+            {canAdd && <button type="button" className="primary commerce-button" aria-haspopup="dialog" disabled={busy} onClick={(event) => {
+              quoteTrigger.current = event.currentTarget
+              setCustomer(null); setRows([0]); setActiveQuote(undefined); setError(''); setShowForm(true)
+            }}><Plus size={16} aria-hidden="true" /> Nueva cotización</button>}
+          </header>
+          {quotes.length > 0 && <div className="workbench-filters" role="group" aria-label="Estado de la cotización">
+            {(Object.keys(quoteFilters) as (keyof typeof quoteFilters)[]).map((filter) =>
+              <button type="button" key={filter} aria-pressed={statusFilter === filter} disabled={busy}
+                onClick={() => { setStatusFilter(filter); setActiveQuote(undefined) }}>{quoteFilters[filter]}</button>,
+            )}
+          </div>}
+          {visibleQuotes.length > 0 ? <div className="table-wrap"><table>
+            <thead><tr><th scope="col">Cotización y cliente</th><th scope="col">Vigencia</th>
+              <th scope="col" className="number">Total</th><th scope="col" aria-label="Acciones" /></tr></thead>
+            <tbody>{visibleQuotes.map((quote) => (
+              <tr key={quote.id} data-selected={quote.id === activeQuoteId}>
+                <th scope="row"><strong>{quote.customer_name}</strong><small>Cotización #{quote.id}</small></th>
+                <td><QuoteStatus quote={quote} /><small>{expiry(quote.expires_on)}</small></td>
+                <td className="number workbench-amount">{amount(quote.total)}</td>
+                <td className="workbench-row-action">
+                  <button type="button" disabled={busy} aria-label={'Ver cotización ' + quote.id} aria-expanded={quote.id === activeQuoteId}
+                    aria-controls={quote.id === activeQuoteId ? 'quote-detail' : undefined} onClick={(event) => {
+                      quoteTrigger.current = event.currentTarget
+                      showQuote(quote.id)
+                    }}><ChevronRight size={17} aria-hidden="true" /></button>
+                </td>
+              </tr>
+            ))}</tbody>
+          </table></div> : !error && <p className="empty" role="status">{ready
+            ? quotes.length ? 'No hay cotizaciones recientes con este estado.' : 'Todavía no hay cotizaciones.'
+            : 'Cargando cotizaciones…'}</p>}
+        </section>
+        {activeQuote && <section className="panel workbench-detail quote-document" id="quote-detail" aria-labelledby="quote-title">
+          <header className="section-actions quote-header">
+            <div>
+              <h2 tabIndex={-1} ref={heading} id="quote-title"><FileText size={19} aria-hidden="true" /> Cotización #{activeQuote.id}</h2>
+              <p className="quote-customer">{activeQuote.customer_name}</p>
+              <p>Válida hasta {expiry(activeQuote.expires_on)}</p>
+            </div>
+            <button type="button" className="commerce-icon print-action" aria-label="Cerrar detalle" onClick={() => {
+              setActiveQuote(undefined)
+              quoteTrigger.current?.focus()
+            }}><X size={18} aria-hidden="true" /></button>
+          </header>
+          <div className="quote-status-row"><QuoteStatus quote={activeQuote} />
+            {activeQuote.sale_id && <p>Venta #{activeQuote.sale_id}</p>}
           </div>
+          <div className="table-wrap"><table>
+            <thead><tr><th scope="col">Producto</th><th scope="col" className="number">Cantidad</th>
+              <th scope="col" className="number">Precio unitario</th><th scope="col" className="number">ITBIS</th></tr></thead>
+            <tbody>{activeQuote.lines.map((line, index) => <tr key={index}>
+              <td>{line.name}</td><td className="number">{line.quantity}</td>
+              <td className="number">{amount(line.unit_price)}</td><td className="number">{amount(line.tax)}</td>
+            </tr>)}</tbody>
+          </table></div>
+          <dl className="closing-totals quote-totals">
+            <div><dt>Subtotal</dt><dd>{amount(activeQuote.subtotal)}</dd></div>
+            <div><dt>ITBIS</dt><dd>{amount(activeQuote.tax)}</dd></div>
+            <div className="quote-total"><dt>Total cotizado</dt><dd>{amount(activeQuote.total)}</dd></div>
+          </dl>
           <div className="document-actions print-action">
-            <button onClick={() => { notify('Impresión solicitada.', 'info', 'print'); window.print() }}>Imprimir cotización</button>
+            <button type="button" className="commerce-button" onClick={() => { notify('Impresión solicitada.', 'info', 'print'); window.print() }}>
+              <Printer size={16} aria-hidden="true" /> Imprimir cotización
+            </button>
             {canSell && !activeQuote.expired && !activeQuote.sale_id &&
-              <button className="primary" onClick={() => onConvert(activeQuote)}>Llevar a caja</button>}
-            <button onClick={() => setActiveQuote(undefined)}>Cerrar detalle</button>
+              <button type="button" className="primary commerce-button" onClick={() => onConvert(activeQuote)}>
+                <Store size={16} aria-hidden="true" /> Llevar a caja
+              </button>}
           </div>
-        </header>
-        {activeQuote.sale_id && <p>Convertida en venta #{activeQuote.sale_id}</p>}
-        <div className="table-wrap"><table>
-          <thead><tr><th>Producto</th><th className="number">Cantidad</th><th className="number">Precio unitario</th><th className="number">ITBIS</th></tr></thead>
-          <tbody>{activeQuote.lines.map((line, index) => <tr key={index}>
-            <td>{line.name}</td><td className="number">{line.quantity}</td>
-            <td className="number">{amount(line.unit_price)}</td><td className="number">{amount(line.tax)}</td>
-          </tr>)}</tbody>
-        </table></div>
-        <dl className="closing-totals">
-          <div><dt>Subtotal</dt><dd>{amount(activeQuote.subtotal)}</dd></div>
-          <div><dt>ITBIS</dt><dd>{amount(activeQuote.tax)}</dd></div>
-          <div><dt>Total cotizado</dt><dd>{amount(activeQuote.total)}</dd></div>
-        </dl>
-      </section>}
+        </section>}
+      </div>
     </>
   )
+}
+
+function QuoteStatus({ quote }: { quote: QuoteSummary }) {
+  const status = quoteStatus(quote)
+  return <span className="work-status" data-status={status === 'current' ? 'received' : status === 'expired' ? 'overdue' : 'sold'}>
+    {quoteStates[status]}
+  </span>
 }
