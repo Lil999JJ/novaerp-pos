@@ -14,13 +14,14 @@ import { SaleReturns } from './SaleReturns'
 import { SalesHistory } from './SalesHistory'
 import { InventoryReport } from './InventoryReport'
 import { ProductImport } from './ProductImport'
+import { UserManagement } from './UserManagement'
 import { ShiftClosingDocument, ShiftClosingsPage, type Shift } from './ShiftClosings'
 import { cashDirections, methods } from './payments'
 import './App.css'
 import './Register.css'
 
 type User = {
-  name: string; manage_inventory: boolean; change_products: boolean; sell: boolean; view_sales: boolean; view_shift_closings: boolean
+  name: string; manage_users: boolean; manage_inventory: boolean; change_products: boolean; sell: boolean; view_sales: boolean; view_shift_closings: boolean
   view_customers: boolean; add_customer: boolean; change_customer: boolean
   view_quotes: boolean; add_quote: boolean
   view_suppliers: boolean; add_supplier: boolean; change_supplier: boolean
@@ -43,7 +44,7 @@ type Receipt = SaleSummary & {
     pending: boolean; voided: boolean; cash_received: string | null; cash_change: string | null
   })[]
 }
-type Page = 'Caja' | 'Inventario' | 'Ventas' | 'Clientes' | 'Cotizaciones' | 'Compras' | 'Proveedores' | 'Conciliación' | 'Reportes' | 'Cierres de caja' | 'Reporte de inventario'
+type Page = 'Caja' | 'Inventario' | 'Ventas' | 'Clientes' | 'Cotizaciones' | 'Compras' | 'Proveedores' | 'Conciliación' | 'Reportes' | 'Cierres de caja' | 'Reporte de inventario' | 'Usuarios'
 type Checkout = {
   reference: string; payments: Payment[]; quote_id?: number; customer_id?: number
   items?: { product: number; quantity: number }[]
@@ -403,6 +404,7 @@ function App() {
       { label: 'Cierres de caja', icon: Wallet, visible: user.view_shift_closings },
       { label: 'Reportes', icon: ChartNoAxesCombined, visible: user.view_sales },
     ] },
+    { title: 'Administración', items: [{ label: 'Usuarios', icon: UsersRound, visible: user.manage_users }] },
   ]
   const initials = user.name.trim().split(/\s+/).slice(0, 2).map((part) => part.charAt(0)).join('').toUpperCase()
   const editingProduct = productForm === 'new' ? undefined : productForm
@@ -530,6 +532,7 @@ function App() {
         {page === 'Cierres de caja' && user.view_shift_closings && <ShiftClosingsPage />}
         {page === 'Reportes' && <SalesReportPage />}
         {page === 'Reporte de inventario' && user.view_movements && <InventoryReport />}
+        {page === 'Usuarios' && user.manage_users && csrf && <UserManagement csrf={csrf} />}
         {page === 'Cotizaciones' && <QuotesPage csrf={csrf} products={activeProducts}
           canAdd={user.add_quote && user.view_customers} canSell={user.sell && !hasItems && !attemptFailed && !busy}
           onConvert={loadQuote} />}

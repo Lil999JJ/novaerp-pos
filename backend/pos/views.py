@@ -89,6 +89,7 @@ def user_data(user):
         return None
     return {
         "name": user.get_full_name() or user.get_username(),
+        "manage_users": user.is_superuser,
         "manage_inventory": user.has_perm("pos.add_product"),
         "change_products": user.has_perm("pos.change_product"),
         "sell": user.has_perm("pos.add_sale"),

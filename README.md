@@ -74,6 +74,14 @@ y 48 KB. Las columnas requeridas son `sku`, `nombre` y `precio`. `codigo_barras`
 `itbis` y `stock` son opcionales. El lote crea productos nuevos y registra sus
 entradas iniciales de inventario.
 
+## Usuarios y roles
+
+Una cuenta administradora creada con `createsuperuser` puede abrir
+**Administración → Usuarios** para crear cuentas operativas y actualizar sus
+roles. Los perfiles disponibles se inicializan con `setup_roles`. Las cuentas
+administradoras y las cuentas marcadas como personal de Django se gestionan
+fuera de esta pantalla.
+
 ## Despliegue
 
 La arquitectura prevista usa Cloudflare Pages para React, Render para Django

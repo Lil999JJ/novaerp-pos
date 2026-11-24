@@ -1,11 +1,13 @@
 from django.urls import path
 
-from pos import finance, inventory, product_import, purchasing, returns, views
+from pos import accounts, finance, inventory, product_import, purchasing, returns, views
 
 urlpatterns = [
     path("api/session/", views.session),
     path("api/login/", views.sign_in),
     path("api/logout/", views.sign_out),
+    path("api/admin/users/", accounts.users),
+    path("api/admin/users/<int:user_id>/roles/", accounts.change_roles),
     path("api/products/", views.products),
     path("api/products/import/", product_import.import_products),
     path("api/products/<int:product_id>/", views.product_detail),

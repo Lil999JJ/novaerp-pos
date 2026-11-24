@@ -1,0 +1,100 @@
+from django.contrib.auth.models import Group, User
+from django.contrib.auth.password_validation import validate_password
+from django.core.exceptions import ValidationError
+from django.core.paginator import InvalidPage, Paginator
+from django.db import IntegrityError, transaction
+from django.db.models import Prefetch, Q
+from django.http import JsonResponse
+
+from .roles import ROLE_PERMISSIONS
+from .views import body, endpoint, error, string, string_password
+
+
+def operational_users():
+    return User.objects.filter(is_staff=False, is_superuser=False)
+
+
+def operator_roles():
+    return Group.objects.filter(name__in=ROLE_PERMISSIONS).order_by("name")
+
+
+def selected_roles(data):
+    names = data.get("roles")
+    if not isinstance(names, list) or not 1 <= len(names) <= len(ROLE_PERMISSIONS):
+        raise ValidationError("Selecciona al menos un rol de NovaERP.")
+    if any(not isinstance(name, str) or name not in ROLE_PERMISSIONS for name in names) or len(set(names)) != len(names):
+        raise ValidationError("Selecciona roles de NovaERP válidos.")
+    roles = list(operator_roles().filter(name__in=names))
+    if len(roles) != len(names):
+        raise ValidationError("Los perfiles todavía no están configurados en el servidor.")
+    return roles
+
+
+def account_data(user, roles):
+    return {"id": user.pk, "username": user.username, "name": user.get_full_name(),
+            "active": user.is_active, "roles": [role.name for role in roles]}
+
+
+@endpoint("GET", "POST")
+def users(request):
+    if not request.user.is_superuser:
+        return error("Solo la administración puede gestionar usuarios.", 403)
+    if request.method == "GET":
+        search = string(request.GET.get("q", ""), 150)
+        if "\x00" in search:
+            return error("Escribe un usuario o nombre válido.")
+        accounts = operational_users().order_by("username", "id").prefetch_related(
+            Prefetch("groups", queryset=operator_roles(), to_attr="nova_roles"),
+        )
+        if search:
+            accounts = accounts.filter(Q(username__icontains=search) | Q(first_name__icontains=search) | Q(last_name__icontains=search))
+        try:
+            page = Paginator(accounts, 25).page(request.GET.get("page", 1))
+        except InvalidPage:
+            return error("La página solicitada no es válida.")
+        return JsonResponse({"users": [account_data(user, user.nova_roles) for user in page],
+                             "roles": list(operator_roles().values_list("name", flat=True)), "has_next": page.has_next()})
+
+    data = body(request)
+    if set(data) - {"username", "first_name", "last_name", "password", "roles"}:
+        return error("La solicitud incluye campos que no se pueden configurar.")
+    user = User(username=User.normalize_username(string(data["username"], 150)),
+                first_name=string(data.get("first_name", ""), 150), last_name=string(data.get("last_name", ""), 150))
+    if "\x00" in user.get_full_name():
+        return error("Escribe un nombre válido.")
+    password = string_password(data["password"])
+    try:
+        roles = selected_roles(data)
+        user.username = User._meta.get_field("username").clean(user.username, user)
+        validate_password(password, user)
+    except ValidationError as exc:
+        return error(" ".join(exc.messages))
+    user.set_password(password)
+    try:
+        with transaction.atomic():
+            user.save(force_insert=True)
+            user.groups.add(*roles)
+    except IntegrityError:
+        return error("Ese nombre de usuario ya está registrado.", 409)
+    return JsonResponse({"user": account_data(user, roles)}, status=201)
+
+
+@endpoint("POST")
+def change_roles(request, user_id):
+    if not request.user.is_superuser:
+        return error("Solo la administración puede cambiar roles.", 403)
+    data = body(request)
+    if set(data) != {"roles"}:
+        return error("La solicitud debe contener solo los roles.")
+    try:
+        roles = selected_roles(data)
+    except ValidationError as exc:
+        return error(" ".join(exc.messages))
+    with transaction.atomic():
+        user = operational_users().select_for_update().filter(pk=user_id).first()
+        if user is None:
+            return error("No encontramos un usuario operativo con ese número.", 404)
+        previous = user.groups.filter(name__in=ROLE_PERMISSIONS).exclude(pk__in=[role.pk for role in roles])
+        user.groups.remove(*previous)
+        user.groups.add(*roles)
+    return JsonResponse({"user": account_data(user, roles)})
