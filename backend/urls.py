@@ -1,6 +1,6 @@
 from django.urls import path
 
-from pos import accounts, finance, inventory, invoice_draft, mfa_endpoints, product_import, purchasing, returns, views
+from pos import accounts, finance, inventory, invoice_draft, mfa_endpoints, payables, product_import, purchasing, returns, views
 
 urlpatterns = [
     path("api/session/", views.session),
@@ -45,4 +45,7 @@ urlpatterns = [
     path("api/reconciliation/<int:payment_id>/", finance.confirm_payment),
     path("api/reports/sales/", finance.sales_report),
     path("api/reports/inventory/", inventory.inventory_report),
+    path("api/payables/", payables.payables),
+    path("api/payables/orders/", payables.eligible_orders),
+    path("api/payables/<int:payable_id>/", payables.payable_detail),
 ]

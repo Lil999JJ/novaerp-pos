@@ -18,6 +18,7 @@ import { UserManagement } from './UserManagement'
 import { PasswordRecoveryForm, type RecoveryLink } from './PasswordRecovery'
 import { AdminMfaSettings } from './AdminMfaSettings'
 import { AuditLog } from './AuditLog'
+import { Payables } from './Payables'
 import { ShiftClosingDocument, ShiftClosingsPage, type Shift } from './ShiftClosings'
 import { cashDirections, methods } from './payments'
 import './App.css'
@@ -32,6 +33,7 @@ type User = {
   view_reconciliation: boolean; confirm_payment: boolean
   view_stock_counts: boolean; add_stock_count: boolean; review_stock_count: boolean
   return_sales: boolean
+  view_payables: boolean; add_payable: boolean; add_payable_payment: boolean
 }
 type Session = { user: User | null; csrf: string; mfa_required?: boolean }
 type Product = { id: number; sku: string; name: string; barcode: string | null; price: string; tax_rate: string; stock: number; active: boolean }
@@ -47,7 +49,7 @@ type Receipt = SaleSummary & {
     pending: boolean; voided: boolean; cash_received: string | null; cash_change: string | null
   })[]
 }
-type Page = 'Caja' | 'Inventario' | 'Ventas' | 'Clientes' | 'Cotizaciones' | 'Compras' | 'Proveedores' | 'Conciliación' | 'Reportes' | 'Cierres de caja' | 'Reporte de inventario' | 'Usuarios' | 'Mi seguridad' | 'Bitácora'
+type Page = 'Caja' | 'Inventario' | 'Ventas' | 'Clientes' | 'Cotizaciones' | 'Compras' | 'Proveedores' | 'Conciliación' | 'Reportes' | 'Cierres de caja' | 'Reporte de inventario' | 'Usuarios' | 'Mi seguridad' | 'Bitácora' | 'Cuentas por pagar'
 type Checkout = {
   reference: string; payments: Payment[]; quote_id?: number; customer_id?: number
   items?: { product: number; quantity: number }[]
@@ -439,6 +441,7 @@ function App() {
       { label: 'Compras', icon: ShoppingBag, visible: user.view_purchases },
     ] },
     { title: 'Finanzas', items: [
+      { label: 'Cuentas por pagar', icon: FileText, visible: user.view_payables },
       { label: 'Conciliación', icon: Landmark, visible: user.view_reconciliation },
       { label: 'Cierres de caja', icon: Wallet, visible: user.view_shift_closings },
       { label: 'Reportes', icon: ChartNoAxesCombined, visible: user.view_sales },
@@ -571,6 +574,7 @@ function App() {
         {page === 'Proveedores' && <CustomersPage directory="suppliers" csrf={csrf} canAdd={user.add_supplier} canEdit={user.change_supplier} />}
         {page === 'Compras' && <PurchasesPage csrf={csrf} products={activeProducts}
           canCreate={user.add_purchase} canReceive={user.receive_purchase} onStockChange={refreshProducts} />}
+        {page === 'Cuentas por pagar' && user.view_payables && <Payables csrf={csrf} canCreate={user.add_payable} canPay={user.add_payable_payment} />}
         {page === 'Conciliación' && <ReconciliationPage csrf={csrf} canConfirm={user.confirm_payment} />}
         {page === 'Cierres de caja' && user.view_shift_closings && <ShiftClosingsPage />}
         {page === 'Reportes' && <SalesReportPage />}

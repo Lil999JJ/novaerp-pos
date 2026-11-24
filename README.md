@@ -130,6 +130,14 @@ permite elegir otro modelo compatible. Para pruebas del plan gratuito, usa
 documentos ficticios o anonimizados y consulta las condiciones de tratamiento de
 datos de Google antes de usar documentos reales.
 
+## Cuentas por pagar
+
+En **Finanzas → Cuentas por pagar**, Finanzas y Supervisión pueden registrar el
+importe y vencimiento de una orden con factura asociada. Los abonos se anotan
+con su fecha, método y referencia para calcular el saldo de la factura. Auditoría
+puede consultar las cuentas y sus abonos. Ejecuta `setup_roles` después de migrar
+para habilitar los nuevos permisos en una base existente.
+
 ## Despliegue
 
 La arquitectura prevista usa Cloudflare Pages para React, Render para Django

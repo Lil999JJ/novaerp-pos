@@ -37,6 +37,8 @@ class AuditEvent(models.Model):
         SALE_RETURNED = "sale_returned", "Devolución registrada"
         PAYMENT_VOIDED = "payment_voided", "Anulación de venta con pago pendiente"
         STOCK_ADJUSTED = "stock_adjusted", "Ajuste de existencias aplicado"
+        PAYABLE_CREATED = "payable_created", "Cuenta por pagar registrada"
+        PAYABLE_PAYMENT = "payable_payment", "Abono a proveedor registrado"
 
     occurred_at = models.DateTimeField(auto_now_add=True, db_index=True)
     action = models.CharField(max_length=24, choices=Action.choices)
@@ -278,6 +280,34 @@ class PurchaseOrder(models.Model):
             fields=["supplier", "supplier_invoice_number"], condition=~Q(supplier_invoice_number=""),
             name="unique_invoice_number_per_supplier",
         )]
+
+
+class SupplierPayable(models.Model):
+    order = models.OneToOneField(PurchaseOrder, on_delete=models.PROTECT, related_name="payable")
+    amount_cents = models.PositiveBigIntegerField()
+    due_on = models.DateField(db_index=True)
+    created_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        constraints = [models.CheckConstraint(condition=Q(amount_cents__gt=0), name="positive_supplier_payable")]
+
+
+class SupplierPayablePayment(models.Model):
+    payable = models.ForeignKey(SupplierPayable, on_delete=models.PROTECT, related_name="payments", db_index=False)
+    request_id = models.UUIDField(editable=False)
+    amount_cents = models.PositiveBigIntegerField()
+    method = models.CharField(max_length=12, choices=Payment.Method.choices)
+    reference = models.CharField(max_length=80, blank=True)
+    paid_on = models.DateField()
+    recorded_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        constraints = [
+            models.CheckConstraint(condition=Q(amount_cents__gt=0), name="positive_supplier_payable_payment"),
+            models.UniqueConstraint(fields=["payable", "request_id"], name="unique_supplier_payment_request"),
+        ]
 
 
 class PurchaseOrderLine(models.Model):
