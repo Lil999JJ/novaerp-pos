@@ -6,9 +6,11 @@ const amount = new Intl.NumberFormat('es-DO', { style: 'currency', currency: 'DO
 const date = new Intl.DateTimeFormat('es-DO', {
   dateStyle: 'short', timeStyle: 'short', timeZone: 'America/Santo_Domingo',
 })
+const paidOn = new Intl.DateTimeFormat('es-DO', { dateStyle: 'short', timeZone: 'UTC' })
 type Item = { id: number; name: string; quantity: number; returned: number; unit_price: string; tax: string }
 type Availability = {
   credit_balance: string | null
+  collections: { id: number; method: keyof typeof methods; paid_on: string; remaining: string }[]
   items: Item[]
   payments: { id: number; method: keyof typeof methods; pending: boolean; original_reference: string; remaining: string; voidable: string }[]
   history: { id: number; reason: string; total: string; created_at: string; operator: string; shift_id: number }[]
@@ -19,12 +21,14 @@ type Submission = {
   reference: string; reason: string
   items: { line_id: number; quantity: number; restock: boolean }[]
   payments: { payment_id: number; amount: string; reference: string; voided?: boolean }[]
+  collection_refunds: { payment_id: number; amount: string; reference: string }[]
 }
 type ReturnDocument = Availability['history'][number] & {
   credit_reduction: string
   sale_id: number; customer_name: string; subtotal: string; tax: string
   lines: { name: string; quantity: number; unit_price: string; restock: boolean }[]
   payments: { amount: string; reference: string; method: keyof typeof methods; voided: boolean }[]
+  collection_refunds: { amount: string; reference: string; method: keyof typeof methods }[]
 }
 
 const cents = (value: string) => Math.round(Number(value) * 100)
@@ -59,10 +63,18 @@ export function SaleReturns({ saleId, canReturn, hasShift, csrf, onSaved }: {
   const pending = data?.payments.filter((payment) => cents(payment.voidable) > 0) ?? []
   const voidedTotal = voidPending ? pending.reduce((sum, payment) => sum + cents(payment.voidable), 0) : 0
   const total = data?.items.reduce((sum, item) => sum + returnTotal(item, lines[item.id]?.quantity ?? 0), 0) ?? 0
-  const refundTotal = eligible.reduce((sum, payment) => sum + cents(allocations[payment.id]?.amount ?? ''), 0)
-  const allocated = refundTotal + voidedTotal
   const credit = data?.credit_balance != null
   const availableCredit = cents(data?.credit_balance ?? '0')
+  const creditReduction = Math.min(total, availableCredit)
+  const requiredRefund = credit ? total - creditReduction : total - voidedTotal
+  const refundSources = credit
+    ? (requiredRefund > 0 ? data?.collections ?? [] : []).map((payment) => ({
+        ...payment, label: `${methods[payment.method]} · Abono #${payment.id} · ${paidOn.format(new Date(payment.paid_on))}`,
+      }))
+    : eligible.map((payment) => ({
+        ...payment, label: methods[payment.method] + (payment.original_reference ? ' · ' + payment.original_reference : ''),
+      }))
+  const refundTotal = refundSources.reduce((sum, payment) => sum + cents(allocations[payment.id]?.amount ?? ''), 0)
   const hasRemainingItems = data?.items.some((item) => item.quantity > item.returned)
   const isVoidDocument = document?.payments.some((payment) => payment.voided)
 
@@ -111,17 +123,19 @@ export function SaleReturns({ saleId, canReturn, hasShift, csrf, onSaved }: {
 
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
+    const refunds = refundSources.filter(({ id }) => cents(allocations[id]?.amount ?? '') > 0)
+      .map(({ id }) => ({ payment_id: id, ...allocations[id] }))
     const payload: Submission = retry ?? {
       reference: crypto.randomUUID(), reason,
       items: Object.entries(lines).filter(([, line]) => line.quantity > 0)
         .map(([id, line]) => ({ line_id: Number(id), ...line })),
       payments: [
-        ...eligible.filter(({ id }) => cents(allocations[id]?.amount ?? '') > 0)
-          .map(({ id }) => ({ payment_id: id, ...allocations[id] })),
+        ...(credit ? [] : refunds),
         ...(voidPending ? pending.map((payment) => ({
           payment_id: payment.id, amount: payment.voidable, reference: '', voided: true,
         })) : []),
       ],
+      collection_refunds: credit ? refunds : [],
     }
     setBusy(true)
     setError('')
@@ -150,8 +164,17 @@ export function SaleReturns({ saleId, canReturn, hasShift, csrf, onSaved }: {
       setVoidPending(false)
       setReason('')
       setNotice((payload.payments.some((payment) => payment.voided) ? 'Anulación' : 'Devolución') + ' #' + saved.id + ' registrada.')
-      const [availability] = await Promise.all([api<Availability>(path), onSaved()])
-      setData(availability)
+      const [availability, refreshed] = await Promise.allSettled([api<Availability>(path), onSaved()])
+      if (availability.status === 'fulfilled') {
+        setData(availability.value)
+      } else {
+        setData(undefined)
+        setError('La devolución se guardó. Vuelve a abrir esta sección para actualizar el historial.')
+        return
+      }
+      if (refreshed.status === 'rejected') {
+        setError('La devolución se guardó. Recarga la página para actualizar el turno y el inventario.')
+      }
     })().catch((failure) => setError(message(failure))).finally(() => setBusy(false))
   }
 
@@ -198,14 +221,16 @@ export function SaleReturns({ saleId, canReturn, hasShift, csrf, onSaved }: {
               </table></div>
               <label>Motivo<input required maxLength={240} value={reason} onChange={(event) => setReason(event.target.value)} /></label>
               <p className="return-total">Total a devolver <strong>{money(total)}</strong></p>
-              {eligible.length > 0 && <h3>Registrar reembolso</h3>}
-              {eligible.map((payment) => {
+              {credit && <p>Reducción del saldo a crédito <strong>{money(creditReduction)}</strong></p>}
+              {credit && requiredRefund > 0 && <p>Reembolso de abonos requerido <strong>{money(requiredRefund)}</strong></p>}
+              {refundSources.length > 0 && <h3>{credit ? 'Abonos disponibles para reembolso' : 'Registrar reembolso'}</h3>}
+              {refundSources.map((payment) => {
                 const value = allocations[payment.id]
                 return <div className="refund-method" key={payment.id}>
-                  <p>{methods[payment.method]}{payment.original_reference && ' · ' + payment.original_reference}
+                  <p>{payment.label}
                     <small>Disponible {money(cents(payment.remaining))}</small></p>
                   <label>Importe<input type="number" min="0" step="0.01" max={payment.remaining}
-                    aria-label={'Importe de reembolso del pago ' + payment.id}
+                    aria-label={`Importe de reembolso del ${credit ? 'abono' : 'pago'} ${payment.id}`}
                     readOnly={voidPending}
                     value={value?.amount ?? ''} onChange={(event) => updateAllocation(payment.id, { amount: event.target.value })} /></label>
                   {payment.method !== 'cash' && <label>Referencia externa<input maxLength={80}
@@ -214,11 +239,9 @@ export function SaleReturns({ saleId, canReturn, hasShift, csrf, onSaved }: {
                 </div>
               })}
               {voidPending && <p>Saldo pendiente a anular <strong>{money(voidedTotal)}</strong></p>}
-              {credit ? <p>Saldo del crédito que puede reducirse <strong>{money(availableCredit)}</strong>
-                {total > availableCredit && <small> · La diferencia requiere devolver abonos ya cobrados.</small>}</p>
-                : <p>Reembolso a registrar <strong>{money(refundTotal)}</strong></p>}
+              {(!credit || requiredRefund > 0) && <p>Reembolso a registrar <strong>{money(refundTotal)}</strong></p>}
             </fieldset>
-            <button className="primary" disabled={busy || !hasShift || (!retry && (total <= 0 || (credit ? total > availableCredit : total !== allocated)))}>
+            <button className="primary" disabled={busy || !hasShift || (!retry && (total <= 0 || refundTotal !== requiredRefund))}>
               {retry ? 'Reintentar la misma operación' : voidPending ? 'Anular venta' : 'Registrar devolución'}
             </button>
           </form>}
@@ -256,6 +279,10 @@ export function SaleReturns({ saleId, canReturn, hasShift, csrf, onSaved }: {
           {payment.voided && <small>Pendiente anulado sin reembolso</small>}
           {payment.reference && <small>Referencia {payment.reference}</small>}</li>
       ))}</ul>
+      {document.collection_refunds.length > 0 && <ul className="ticket-payments">{document.collection_refunds.map((payment, index) => (
+        <li key={index}>Abono reembolsado en {methods[payment.method].toLowerCase()} · {money(cents(payment.amount))}
+          {payment.reference && <small>Referencia {payment.reference}</small>}</li>
+      ))}</ul>}
       <div className="receipt-actions">
         <button type="button" onClick={() => window.print()}>Imprimir comprobante</button>
         <button type="button" onClick={() => setDocument(undefined)}>Cerrar comprobante</button>

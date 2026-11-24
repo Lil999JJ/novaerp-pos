@@ -10,7 +10,10 @@ from django.http import JsonResponse
 
 from .audit import record_audit
 from .ledger import format_cents, receivable_balance
-from .models import AuditEvent, CustomerReceivable, Payment, Product, ReturnLine, ReturnPayment, Sale, SaleReturn, Shift, StockMovement
+from .models import (
+    AuditEvent, CustomerCollectionRefund, CustomerReceivable, Payment, Product,
+    ReturnLine, ReturnPayment, Sale, SaleReturn, Shift, StockMovement,
+)
 from .views import CENT, ZERO, body, endpoint, error, money, object_id, sales_visible_to, string
 
 
@@ -28,14 +31,25 @@ def return_availability(sale):
     return returned, refunded
 
 
-def available_for_return(sale):
+def returnable_collections(account):
+    return account.payments.annotate(refunded=Sum("refunds__amount_cents", default=0)).annotate(
+        remaining=F("amount_cents") - F("refunded"),
+    ).filter(remaining__gt=0)
+
+
+def available_for_return(sale, can_refund):
     returned, refunded = return_availability(sale)
+    credit = getattr(sale, "receivable", None)
     history = sale.returns.select_related("created_by").order_by("-id").values(
         "id", "reason", "subtotal", "tax", "total", "created_at", "shift_id",
         operator=F("created_by__username"),
     )[:50]
     return {
-        "credit_balance": format_cents(receivable_balance(sale.receivable)) if hasattr(sale, "receivable") else None,
+        "credit_balance": format_cents(receivable_balance(credit)) if credit else None,
+        "collections": [
+            {"id": row.pk, "method": row.method, "paid_on": row.paid_on, "remaining": format_cents(row.remaining)}
+            for row in returnable_collections(credit).order_by("paid_on", "id")
+        ] if credit and can_refund else [],
         "items": [{
             "id": line.id, "name": line.name, "quantity": line.quantity,
             "returned": returned.get(line.id, 0), "unit_price": line.unit_price, "tax": line.tax,
@@ -64,8 +78,8 @@ def return_items(rows):
     return result
 
 
-def refund_payments(rows):
-    if not isinstance(rows, list) or len(rows) > 8:
+def refund_payments(rows, *, original_checkout=True):
+    if not isinstance(rows, list) or (original_checkout and len(rows) > 8):
         raise ValueError("Reembolsos inválidos")
     result = {}
     for row in rows:
@@ -73,7 +87,8 @@ def refund_payments(rows):
         amount = money(row["amount"])
         reference = string(row.get("reference", ""), 80)
         voided = row.get("voided", False)
-        if amount <= ZERO or payment_id in result or type(voided) is not bool:
+        if (amount <= ZERO or payment_id in result or type(voided) is not bool
+                or (voided and not original_checkout) or "\x00" in reference):
             raise ValueError("Importe de reembolso inválido")
         result[payment_id] = (amount, reference, voided)
     return result
@@ -96,12 +111,19 @@ def return_detail(request, sale_id, return_id):
     ).first()
     if refund is None:
         return error("No encontramos la devolución.", 404)
+    collection_refunds = list(refund.collection_refunds.order_by("id").values(
+        "amount_cents", "reference", method=F("payment__method"),
+    ))
+    refunded_cents = sum(row["amount_cents"] for row in collection_refunds)
+    for row in collection_refunds:
+        row["amount"] = format_cents(row.pop("amount_cents"))
     return JsonResponse({
         "id": refund.id, "sale_id": refund.sale_id, "shift_id": refund.shift_id,
         "created_at": refund.created_at, "operator": refund.created_by.get_username(),
         "customer_name": refund.sale.customer_name, "reason": refund.reason,
         "subtotal": refund.subtotal, "tax": refund.tax, "total": refund.total,
-        "credit_reduction": format_cents(refund.credit_cents),
+        "credit_reduction": format_cents(refund.credit_cents - refunded_cents),
+        "collection_refunds": collection_refunds,
         "lines": list(refund.lines.order_by("id").values(
             "quantity", "tax", "restock", name=F("original__name"), unit_price=F("original__unit_price"),
         )),
@@ -116,12 +138,13 @@ def sale_returns(request, sale_id):
     visible = sales_visible_to(request.user)
     if visible is None:
         return error("No tienes permiso para consultar esta venta.", 403)
+    can_refund = request.user.has_perms(("pos.view_sale", "pos.add_sale", "pos.add_salereturn"))
     if request.method == "GET":
         sale = visible.filter(pk=sale_id).first()
         if sale is None:
             return error("No encontramos la venta.", 404)
-        return JsonResponse(available_for_return(sale))
-    if not request.user.has_perms(("pos.view_sale", "pos.add_sale", "pos.add_salereturn")):
+        return JsonResponse(available_for_return(sale, can_refund))
+    if not can_refund:
         return error("No tienes permiso para registrar devoluciones.", 403)
 
     data = body(request)
@@ -131,11 +154,14 @@ def sale_returns(request, sale_id):
         return error("Escribe el motivo de la devolución.")
     items = return_items(data["items"])
     payments = refund_payments(data["payments"])
-    signature = json.dumps([
+    collections = refund_payments(data.get("collection_refunds", []), original_checkout=False)
+    signature = [
         sale_id, reason, sorted(items.items()),
         [(key, details if details[2] else details[:2]) for key, details in sorted(payments.items())],
-    ], default=str)
-    fingerprint = hashlib.sha256(signature.encode()).hexdigest()
+    ]
+    if collections:
+        signature.append(sorted(collections.items()))
+    fingerprint = hashlib.sha256(json.dumps(signature, default=str).encode()).hexdigest()
 
     with transaction.atomic():
         User.objects.select_for_update().get(pk=request.user.pk)
@@ -154,7 +180,9 @@ def sale_returns(request, sale_id):
             return error("No encontramos la venta.", 404)
         credit = CustomerReceivable.objects.select_for_update().filter(sale=sale).first()
         if credit and payments:
-            return error("La devolución se aplica al saldo del crédito.")
+            return error("Usa los abonos del crédito para registrar el reembolso.")
+        if collections and credit is None:
+            return error("Esta venta no tiene abonos de crédito.")
         returned, refunded = return_availability(sale)
         originals = {line.id: line for line in sale.lines.filter(pk__in=items)}
         if len(originals) != len(items):
@@ -195,8 +223,23 @@ def sale_returns(request, sale_id):
                    for line in sale.lines.all()):
                 return error("Para anular un pago pendiente, devuelve todas las unidades que queden en la venta.", 409)
         credit_cents = int(total * 100) if credit else 0
-        if credit and credit_cents > receivable_balance(credit):
-            return error("La devolución supera el saldo del crédito y requiere un reembolso de los abonos.", 409)
+        collection_refunds = []
+        if credit:
+            required_cents = max(0, credit_cents - receivable_balance(credit))
+            if sum(int(amount * 100) for amount, _, _ in collections.values()) != required_cents:
+                return error(f"El reembolso de abonos debe sumar RD$ {format_cents(required_cents)}.", 409)
+            if collections:
+                eligible = {row.pk: row for row in returnable_collections(credit).filter(pk__in=collections)}
+                for payment_id, (amount, external_ref, _) in collections.items():
+                    payment = eligible.get(payment_id)
+                    cents = int(amount * 100)
+                    if payment is None or cents > payment.remaining:
+                        return error("Revisa el importe disponible en los abonos de esta venta.", 409)
+                    if payment.method != Payment.Method.CASH and not external_ref:
+                        return error("Escribe la referencia del reembolso procesado fuera de NovaERP.")
+                    collection_refunds.append(CustomerCollectionRefund(
+                        payment=payment, amount_cents=cents, reference=external_ref,
+                    ))
         if not credit and sum(amount for amount, _, _ in payments.values()) != total:
             return error(f"Los reembolsos y anulaciones deben sumar RD$ {total}.")
 
@@ -221,6 +264,9 @@ def sale_returns(request, sale_id):
                         voided=voided,
                     ) for payment_id, (amount, external_ref, voided) in payments.items()
                 ])
+                for entry in collection_refunds:
+                    entry.sale_return = refund
+                CustomerCollectionRefund.objects.bulk_create(collection_refunds)
         except IntegrityError:
             return error("La referencia de la devolución o del reembolso ya está en uso.", 409)
         product_map = {product.id: product for product in products}

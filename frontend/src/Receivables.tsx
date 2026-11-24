@@ -11,11 +11,11 @@ const formatDay = (value: string) => day.format(new Date(value))
 
 type Entry = {
   id: number; sale_id: number; customer: string; due_on: string
-  amount: string; paid: string; credited: string; balance: string; status: keyof typeof statuses
+  amount: string; paid: string; credit_reduction: string; refunded: string; balance: string; status: keyof typeof statuses
 }
 type Collection = { request_id: string; amount: string; method: string; reference: string; paid_on: string }
 type Detail = Entry & { payments: (Omit<Collection, 'request_id' | 'method'> & {
-  id: number; shift_id: number | null; method: keyof typeof methods; operator: string
+  id: number; shift_id: number | null; method: keyof typeof methods; operator: string; refunded: string
 })[] }
 type Results = { accounts: Entry[]; has_next: boolean; today: string }
 
@@ -81,7 +81,8 @@ export function Receivables({ csrf, canCollect, canCollectCash, onCollected }: {
       <dl className="closing-totals">
         <div><dt>Crédito original</dt><dd>{amount(detail.amount)}</dd></div>
         <div><dt>Cobrado</dt><dd>{amount(detail.paid)}</dd></div>
-        <div><dt>Reducciones por devoluciones</dt><dd>{amount(detail.credited)}</dd></div>
+        <div><dt>Reducción del saldo por devoluciones</dt><dd>{amount(detail.credit_reduction)}</dd></div>
+        <div><dt>Abonos reembolsados</dt><dd>{amount(detail.refunded)}</dd></div>
         <div><dt>Saldo por cobrar</dt><dd>{amount(detail.balance)}</dd></div>
       </dl>
       {canCollect && detail.status !== 'settled' && <form className="finance-filters" key={`${detail.id}:${formVersion}`} onSubmit={collect}>
@@ -98,10 +99,12 @@ export function Receivables({ csrf, canCollect, canCollectCash, onCollected }: {
       </form>}
       {detail.payments.length ? <div className="table-wrap"><table>
         <caption>Historial de cobros</caption>
-        <thead><tr><th>Fecha</th><th>Método</th><th>Referencia</th><th>Usuario</th><th className="number">Importe</th></tr></thead>
+        <thead><tr><th>Fecha</th><th>Método</th><th>Referencia</th><th>Usuario</th>
+          <th className="number">Importe</th><th className="number">Reembolsado</th></tr></thead>
         <tbody>{detail.payments.map((payment) => <tr key={payment.id}>
           <td>{formatDay(payment.paid_on)}</td><td>{methods[payment.method]}{payment.shift_id && <small>Turno #{payment.shift_id}</small>}</td>
           <td>{payment.reference || '—'}</td><td>{payment.operator}</td><td className="number">{amount(payment.amount)}</td>
+          <td className="number">{amount(payment.refunded)}</td>
         </tr>)}</tbody>
       </table></div> : <p className="empty">Todavía no hay cobros registrados.</p>}
     </section>}

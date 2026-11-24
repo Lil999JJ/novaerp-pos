@@ -4,11 +4,11 @@ from datetime import date, datetime, time, timedelta
 
 from django.db import IntegrityError, transaction
 from django.db.models import Case, Count, DecimalField, Exists, F, Q, Subquery, Sum, Value, When
-from django.db.models.functions import TruncDate
+from django.db.models.functions import Cast, TruncDate
 from django.http import HttpResponse, JsonResponse
 from django.utils import timezone
 
-from .models import Payment, PaymentReconciliation, ReturnPayment, Sale, SaleReturn, Shift
+from .models import CustomerCollectionRefund, Payment, PaymentReconciliation, ReturnPayment, Sale, SaleReturn, Shift
 from .views import ZERO, body, endpoint, error, money, pending_payment_voids, string
 
 
@@ -129,6 +129,15 @@ def report_rows(start, end):
     ).values("date", "kind", "pay_method", "pay_pending").annotate(
         entries=Value(0), net=zero_money, itbis=zero_money, amount=Sum("amount"),
     ).values_list(*columns)
+    collection_refunds = CustomerCollectionRefund.objects.filter(
+        sale_return__created_at__gte=window[0], sale_return__created_at__lt=window[1],
+    ).annotate(
+        date=TruncDate("sale_return__created_at", tzinfo=local_zone),
+        kind=Value("collection_refund"), pay_method=F("payment__method"), pay_pending=Value(False),
+    ).values("date", "kind", "pay_method", "pay_pending").annotate(
+        entries=Value(0), net=zero_money, itbis=zero_money,
+        amount=Cast(Sum("amount_cents"), DecimalField(max_digits=19, decimal_places=0)),
+    ).values_list(*columns)
 
     daily = {}
     methods = {
@@ -137,7 +146,7 @@ def report_rows(start, end):
     }
     # Read both sets of totals in one database statement for a shared snapshot.
     for day, kind, method, pending, count, net, tax, amount in sales.union(
-        payments, returns, refunds, all=True,
+        payments, returns, refunds, collection_refunds, all=True,
     ):
         row = daily.setdefault(day, {
             "date": day, "count": 0, "subtotal": ZERO, "tax": ZERO, "total": ZERO,
@@ -154,7 +163,9 @@ def report_rows(start, end):
                 row["credit_sales"] += amount
         elif kind == "return":
             row.update(return_count=count, returned_total=amount, refunded_tax=tax)
-        elif kind == "refund":
+        elif kind in ("refund", "collection_refund"):
+            if kind == "collection_refund":
+                amount /= 100
             key = "voided" if pending else "refunded"
             row[key] += amount
             methods[method][key] += amount

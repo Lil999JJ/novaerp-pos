@@ -208,6 +208,7 @@ class PaymentReconciliation(models.Model):
 
 
 class SaleReturn(models.Model):
+    # Gross return value for credit sales, including any amount refunded from collections.
     credit_cents = models.PositiveBigIntegerField(default=0)
     sale = models.ForeignKey(Sale, related_name="returns", on_delete=models.PROTECT)
     shift = models.ForeignKey(Shift, on_delete=models.PROTECT)
@@ -247,6 +248,22 @@ class CustomerReceivablePayment(models.Model):
             models.CheckConstraint(condition=Q(method="cash", shift__isnull=False) | (~Q(method="cash") & Q(shift__isnull=True)),
                                    name="cash_collection_requires_shift"),
             models.UniqueConstraint(fields=["receivable", "request_id"], name="unique_customer_payment_request"),
+        ]
+
+
+class CustomerCollectionRefund(models.Model):
+    sale_return = models.ForeignKey(SaleReturn, on_delete=models.PROTECT, related_name="collection_refunds", db_index=False)
+    payment = models.ForeignKey(CustomerReceivablePayment, on_delete=models.PROTECT, related_name="refunds")
+    amount_cents = models.PositiveBigIntegerField()
+    reference = models.CharField(max_length=80, blank=True)
+
+    class Meta:
+        constraints = [
+            models.CheckConstraint(condition=Q(amount_cents__gt=0), name="positive_collection_refund"),
+            models.UniqueConstraint(fields=["sale_return", "payment"], name="unique_return_collection"),
+            models.UniqueConstraint(
+                fields=["payment", "reference"], condition=~Q(reference=""), name="unique_collection_refund_ref",
+            ),
         ]
 
 

@@ -23,7 +23,7 @@ from .audit import record_audit
 from .ledger import sum_cents
 from .mfa import LOGIN_CHALLENGE, pending_stage, stage_expiry
 from .models import (
-    AdministratorMFA, AuditEvent, CashMovement, Customer, CustomerReceivable, Payment, Product,
+    AdministratorMFA, AuditEvent, CashMovement, Customer, CustomerCollectionRefund, CustomerReceivable, Payment, Product,
     Quote, QuoteLine, ReturnPayment, Sale, SaleLine, Shift, StockMovement,
 )
 from .session_access import SESSION_VERSION_KEY, session_version
@@ -286,6 +286,11 @@ def shift_data(current):
         for row in ReturnPayment.objects.filter(sale_return__shift=current, voided=False)
         .values("original__method").annotate(total=Sum("amount"))
     }
+    for row in CustomerCollectionRefund.objects.filter(sale_return__shift=current).values(
+        "payment__method",
+    ).annotate(total=Sum("amount_cents")):
+        method = row["payment__method"]
+        refunds[method] = refunds.get(method, ZERO) + Decimal(row["total"]) / 100
     voided = {
         row["original__method"]: row["total"]
         for row in ReturnPayment.objects.filter(sale_return__shift=current, voided=True)

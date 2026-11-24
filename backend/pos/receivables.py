@@ -11,24 +11,27 @@ from django.utils import timezone
 
 from .audit import record_audit
 from .ledger import format_cents, receivable_balance
-from .models import AuditEvent, CustomerReceivable, CustomerReceivablePayment, Payment, SaleReturn, Shift
+from .models import AuditEvent, CustomerCollectionRefund, CustomerReceivable, CustomerReceivablePayment, Payment, SaleReturn, Shift
 from .views import body, endpoint, error, money, string
 
 
 def account_rows():
     payments = CustomerReceivablePayment.objects.filter(receivable_id=OuterRef("pk")).order_by().values("receivable_id")
     returns = SaleReturn.objects.filter(sale_id=OuterRef("sale_id")).order_by().values("sale_id")
+    refunds = CustomerCollectionRefund.objects.filter(payment__receivable_id=OuterRef("pk")).order_by().values("payment__receivable_id")
     return CustomerReceivable.objects.select_related("sale").annotate(
         paid=Coalesce(Subquery(payments.annotate(total=Sum("amount_cents")).values("total")), Value(0), output_field=BigIntegerField()),
         credited=Coalesce(Subquery(returns.annotate(total=Sum("credit_cents")).values("total")), Value(0), output_field=BigIntegerField()),
-    ).annotate(balance=F("amount_cents") - F("paid") - F("credited"))
+        refunded=Coalesce(Subquery(refunds.annotate(total=Sum("amount_cents")).values("total")), Value(0), output_field=BigIntegerField()),
+    ).annotate(balance=F("amount_cents") - F("paid") + F("refunded") - F("credited"))
 
 
 def summary(row, today):
     return {
         "id": row.pk, "sale_id": row.sale_id, "customer": row.sale.customer_name, "due_on": row.due_on,
         "amount": format_cents(row.amount_cents), "paid": format_cents(row.paid),
-        "credited": format_cents(row.credited), "balance": format_cents(row.balance),
+        "credited": format_cents(row.credited), "refunded": format_cents(row.refunded),
+        "credit_reduction": format_cents(row.credited - row.refunded), "balance": format_cents(row.balance),
         "status": "settled" if row.balance == 0 else "overdue" if row.due_on < today else "pending",
     }
 
@@ -73,11 +76,14 @@ def account_detail(request, account_id):
     account = account_rows().filter(pk=account_id).first()
     if account is None:
         return error("No encontramos la cuenta por cobrar.", 404)
-    payments = list(account.payments.order_by("-paid_on", "-id").values(
-        "id", "amount_cents", "method", "reference", "paid_on", "shift_id", operator=F("recorded_by__username"),
-    ))
+    payments = list(account.payments.annotate(refunded_cents=Sum("refunds__amount_cents", default=0))
+                    .order_by("-paid_on", "-id").values(
+                        "id", "amount_cents", "method", "reference", "paid_on", "shift_id", "refunded_cents",
+                        operator=F("recorded_by__username"),
+                    ))
     for payment in payments:
         payment["amount"] = format_cents(payment.pop("amount_cents"))
+        payment["refunded"] = format_cents(payment.pop("refunded_cents"))
     return JsonResponse({"account": {**summary(account, timezone.localdate()), "payments": payments}})
 
 

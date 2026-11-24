@@ -8,7 +8,7 @@ from django.core.management import call_command
 from django.test import TestCase
 from django.utils import timezone
 
-from .models import Customer, CustomerReceivable, Payment, Product, SaleReturn
+from .models import Customer, CustomerCollectionRefund, CustomerReceivable, Payment, Product, SaleReturn
 
 
 class ReceivableTests(TestCase):
@@ -84,3 +84,61 @@ class ReceivableTests(TestCase):
         self.assertEqual(Decimal(closing["cash_collections"]), Decimal("40"))
         self.assertEqual(Decimal(closing["difference"]), Decimal("0"))
         self.assertEqual(self.post(path, cash).json(), payment.json())
+
+    def test_credit_return_refunds_only_the_amount_above_the_open_balance(self):
+        today = timezone.localdate().isoformat()
+        self.client.force_login(self.supervisor)
+        self.post("/api/shift/", {"action": "open", "amount": "500"})
+        sale = self.post("/api/sales/", {
+            "reference": str(uuid4()), "credit_due_on": today, "customer_id": self.customer.pk,
+            "items": [{"product": self.product.pk, "quantity": 2}], "payments": [],
+        }).json()["sale"]
+        path = f"/api/receivables/{CustomerReceivable.objects.get().pk}/"
+        cash = self.post(path, {"request_id": str(uuid4()), "amount": "40.25", "method": "cash", "paid_on": today}).json()["id"]
+        transfer = self.post(path, {
+            "request_id": str(uuid4()), "amount": "177", "method": "transfer", "paid_on": today, "reference": "ABONO-1",
+        }).json()["id"]
+        returns = f"/api/sales/{sale['id']}/returns/"
+        availability = self.client.get(returns).json()
+        self.assertEqual(availability["credit_balance"], "18.75")
+        self.assertEqual({row["id"]: row["remaining"] for row in availability["collections"]}, {cash: "40.25", transfer: "177.00"})
+        refund = {
+            "reference": str(uuid4()), "reason": "Devolución de un artículo", "payments": [],
+            "items": [{"line_id": availability["items"][0]["id"], "quantity": 1, "restock": True}],
+            "collection_refunds": [{"payment_id": cash, "amount": "40.25"}, {"payment_id": transfer, "amount": "59"}],
+        }
+        self.assertEqual(self.post(returns, {**refund, "collection_refunds": []}).status_code, 409)
+        self.assertEqual(self.post(returns, {**refund, "collection_refunds": [
+            {"payment_id": cash, "amount": "99.25"},
+        ]}).status_code, 409)
+        self.assertEqual(self.post(returns, refund).status_code, 400)
+        self.assertFalse(SaleReturn.objects.exists())
+        self.product.refresh_from_db()
+        self.assertEqual(self.product.stock, 2)
+        refund["collection_refunds"][1]["reference"] = "REEMBOLSO-1"
+        self.client.force_login(self.finance)
+        self.assertEqual(self.post(returns, refund).status_code, 403)
+        self.client.force_login(self.supervisor)
+        saved = self.post(returns, refund)
+        self.assertEqual(saved.status_code, 201, saved.json())
+        self.assertEqual(self.post(returns, refund).json(), saved.json())
+        self.assertEqual(CustomerCollectionRefund.objects.count(), 2)
+        self.product.refresh_from_db()
+        self.assertEqual(self.product.stock, 3)
+
+        document = self.client.get(f"{returns}{saved.json()['id']}/").json()
+        self.assertEqual(document["credit_reduction"], "18.75")
+        self.assertEqual({row["method"]: (row["amount"], row["reference"]) for row in document["collection_refunds"]},
+                         {"cash": ("40.25", ""), "transfer": ("59.00", "REEMBOLSO-1")})
+        account = self.client.get(path).json()["account"]
+        self.assertEqual([account[key] for key in ("paid", "refunded", "credit_reduction", "balance")],
+                         ["217.25", "99.25", "18.75", "0.00"])
+        self.assertEqual({row["id"]: row["refunded"] for row in account["payments"]}, {cash: "40.25", transfer: "59.00"})
+        self.assertEqual([(row["id"], row["remaining"]) for row in self.client.get(returns).json()["collections"]],
+                         [(transfer, "118.00")])
+        shift = self.client.get("/api/shift/").json()["shift"]
+        self.assertEqual(Decimal(shift["expected_cash"]), Decimal("500"))
+        self.assertEqual(Decimal(shift["refunded_cash"]), Decimal("40.25"))
+        report = self.client.get("/api/reports/sales/").json()
+        self.assertEqual(Decimal(report["totals"]["refunded"]), Decimal("99.25"))
+        self.assertEqual(Decimal(report["totals"]["net_sales"]), Decimal("118"))
