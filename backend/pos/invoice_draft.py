@@ -1,24 +1,19 @@
 import base64
-import http.client
-import json
 import re
 from decimal import InvalidOperation
 
 from django.conf import settings
-from django.core.cache import cache
+from django.db.models import Q
 from django.http import JsonResponse
 
-from django.db.models import Q
-
+from .gemini import TEXT_TYPE, ExtractionError, allow_extraction, clean_text, structured_extract
 from .models import Product, Supplier
-from .views import ZERO, endpoint, error, money
+from .views import ZERO, endpoint, error, money, normalized_document
 
 
 MAX_BYTES = 5 * 1024 * 1024
-MAX_RESPONSE = 256 * 1024
 MAX_ROWS = 50
 SIGNATURES = {"application/pdf": b"%PDF-", "image/png": b"\x89PNG\r\n\x1a\n", "image/jpeg": b"\xff\xd8\xff"}
-TEXT_TYPE = {"type": "string"}
 LINE_FIELDS = ("description", "code", "quantity", "unit_cost")
 HEADER_FIELDS = ("supplier_name", "supplier_document", "invoice_number", "currency")
 SCHEMA = {
@@ -40,60 +35,18 @@ PROMPT = (
 )
 
 
-class ExtractionError(Exception):
-    def __init__(self, message, status=502):
-        super().__init__(message)
-        self.status = status
-
-
 def request_gemini(content, mime):
-    model = settings.NOVAERP_GEMINI_MODEL
-    if not re.fullmatch(r"gemini-[a-z0-9][a-z0-9.-]{0,62}", model):
-        raise ExtractionError("Revisa el modelo de Gemini configurado en el servidor.", 503)
-    payload = json.dumps({
-        "contents": [{"parts": [{"text": PROMPT}, {"inlineData": {
-            "mimeType": mime, "data": base64.b64encode(content).decode("ascii"),
-        }}]}],
-        "generationConfig": {"responseMimeType": "application/json", "responseJsonSchema": SCHEMA, "maxOutputTokens": 6144},
-    }).encode("utf-8")
-    connection = http.client.HTTPSConnection("generativelanguage.googleapis.com", timeout=35)
-    try:
-        connection.request("POST", f"/v1beta/models/{model}:generateContent", payload, {
-            "Content-Type": "application/json", "x-goog-api-key": settings.GEMINI_API_KEY,
-        })
-        response = connection.getresponse()
-        if response.status == 429:
-            raise ExtractionError("Gemini alcanzó su límite de uso. Intenta más tarde.", 429)
-        if response.status in (401, 403):
-            raise ExtractionError("Gemini rechazó las credenciales configuradas en el servidor.", 503)
-        if response.status != 200:
-            raise ExtractionError("Gemini no pudo procesar el documento.")
-        raw = response.read(MAX_RESPONSE + 1)
-        if len(raw) > MAX_RESPONSE:
-            raise ExtractionError("La respuesta de Gemini superó el límite permitido.")
-        candidate = json.loads(raw)["candidates"][0]
-        if candidate.get("finishReason") != "STOP":
-            raise ExtractionError("Gemini no devolvió una lectura completa. Prueba con un documento más corto o claro.")
-        parts = candidate["content"]["parts"]
-        return json.loads("".join(part.get("text", "") for part in parts if not part.get("thought")))
-    except (TimeoutError, OSError, http.client.HTTPException) as exc:
-        raise ExtractionError("No se pudo completar la lectura con Gemini. Intenta más tarde.") from exc
-    except (ValueError, TypeError, KeyError, IndexError, AttributeError) as exc:
-        raise ExtractionError("Gemini no devolvió un borrador válido.") from exc
-    finally:
-        connection.close()
-
-
-def clean_text(value, limit):
-    return value.replace("\x00", "").strip()[:limit] if isinstance(value, str) else ""
+    return structured_extract([{"text": PROMPT}, {"inlineData": {
+        "mimeType": mime, "data": base64.b64encode(content).decode("ascii"),
+    }}], SCHEMA, max_tokens=6144)
 
 
 def normalize_draft(data):
     if not isinstance(data, dict) or not isinstance(data.get("lines"), list) or len(data["lines"]) > MAX_ROWS:
         raise ExtractionError("Gemini no devolvió un borrador válido.")
-    document = re.sub(r"[-\s]", "", clean_text(data.get("supplier_document"), 24))
+    document = normalized_document(clean_text(data.get("supplier_document"), 24)) or ""
     supplier = None
-    if re.fullmatch(r"(?:[0-9]{9}|[0-9]{11})", document):
+    if document:
         supplier = Supplier.objects.filter(document=document).values("id", "name", "document").first()
     lines = []
     for row in data["lines"]:
@@ -120,7 +73,7 @@ def normalize_draft(data):
     for line in lines:
         line["catalog_matches"] = matches.get(line["code"], [])
     return {
-        "supplier": supplier, "supplier_name": clean_text(data.get("supplier_name"), 140),
+        "supplier": supplier, "supplier_document": document, "supplier_name": clean_text(data.get("supplier_name"), 140),
         "invoice_number": clean_text(data.get("invoice_number"), 80),
         "currency": clean_text(data.get("currency"), 8).upper(), "lines": lines,
     }
@@ -143,14 +96,7 @@ def invoice_draft(request):
         return error("El documento supera el límite de 5 MB.", 413)
     if not content.startswith(SIGNATURES[mime]):
         return error("El contenido del documento no coincide con su formato.", 415)
-    key = f"invoice-ai:{request.user.pk}"
-    cache.add(key, 0, 60)
-    try:
-        attempts = cache.incr(key)
-    except ValueError:
-        attempts = 1
-        cache.set(key, attempts, 60)
-    if attempts > 5:
+    if not allow_extraction(request.user):
         return error("Espera un minuto antes de analizar otro documento.", 429)
     try:
         draft = normalize_draft(request_gemini(content, mime))

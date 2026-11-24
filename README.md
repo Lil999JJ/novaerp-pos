@@ -137,6 +137,14 @@ permite elegir otro modelo compatible. Para pruebas del plan gratuito, usa
 documentos ficticios o anonimizados y consulta las condiciones de tratamiento de
 datos de Google antes de usar documentos reales.
 
+En **Clientes** y **Proveedores**, **Preparar con IA** convierte texto sobre
+un contacto en un formulario editable. El texto se envía a Gemini al pulsar
+**Analizar con Gemini**. La coincidencia por RNC o cédula consulta la ficha
+existente en el directorio correspondiente. Para registrar una nueva ficha
+se requiere el permiso de alta y una confirmación mediante **Guardar**.
+Desde una factura de compra también se puede revisar y registrar un
+proveedor nuevo sin salir de la orden.
+
 ## Cuentas por pagar
 
 En **Finanzas → Cuentas por pagar**, Finanzas y Supervisión pueden registrar el

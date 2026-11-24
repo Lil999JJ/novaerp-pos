@@ -8,7 +8,7 @@ export type InvoiceLine = {
 }
 export type InvoiceDraft = {
   supplier: Pick<Customer, 'id' | 'name' | 'document'> | null
-  supplier_name: string; invoice_number: string; currency: string; lines: InvoiceLine[]
+  supplier_name: string; supplier_document: string; invoice_number: string; currency: string; lines: InvoiceLine[]
 }
 
 const formats = { pdf: 'application/pdf', png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg' }
@@ -50,6 +50,7 @@ export function InvoiceDraftPanel({ csrf, onUse, onClose }: {
     {error && <p className="alert" role="alert">{error}</p>}
     {draft && <>
       <p>Proveedor leído {draft.supplier_name || 'sin identificar'} · Factura {draft.invoice_number || 'sin número identificado'}</p>
+      {draft.supplier_document && <p>RNC o cédula {draft.supplier_document} · {draft.supplier ? 'Proveedor registrado' : 'Sin coincidencia en el directorio'}</p>}
       <p>Moneda {draft.currency || 'sin identificar'}. Revisa los datos contra el documento original.</p>
       {draft.currency !== 'DOP' && <p className="alert">La orden de compra usa RD$. Verifica la moneda y los costos antes de completar la orden.</p>}
       <div className="table-wrap"><table>

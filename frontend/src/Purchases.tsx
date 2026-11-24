@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { api, ApiError, message } from './api'
-import { CustomerPicker, type Customer } from './Commerce'
+import { ContactInputs, CustomerPicker, type ContactFields, type Customer } from './Commerce'
 import { StockCounts, type StockSnapshot } from './StockCounts'
 import { InvoiceDraftPanel, type InvoiceDraft, type InvoiceLine, type InvoiceProduct } from './InvoiceDraft'
 
@@ -49,8 +49,9 @@ const orderList = () => api<{ orders: OrderSummary[] }>('purchases/')
 const formatDate = (value: string) => dateTime.format(new Date(value))
 const formatMoney = (value: string) => money.format(Number(value))
 
-export function PurchasesPage({ csrf, products, canCreate, canReceive, canReturn, canAddProduct, onStockChange }: {
+export function PurchasesPage({ csrf, products, canCreate, canReceive, canReturn, canAddProduct, canAddSupplier, onStockChange }: {
   csrf?: string; products: ProductOption[]; canCreate: boolean; canReceive: boolean; canReturn: boolean; canAddProduct: boolean
+  canAddSupplier: boolean
   onStockChange: () => Promise<void>
 }) {
   const [orders, setOrders] = useState<OrderSummary[]>()
@@ -64,6 +65,8 @@ export function PurchasesPage({ csrf, products, canCreate, canReceive, canReturn
   const [draftInvoiceNumber, setDraftInvoiceNumber] = useState('')
   const [showInvoiceForm, setShowInvoiceForm] = useState(false)
   const [supplier, setSupplier] = useState<Customer | null>(null)
+  const [supplierDraft, setSupplierDraft] = useState<Pick<ContactFields, 'name' | 'document'>>()
+  const [registeringSupplier, setRegisteringSupplier] = useState(false)
   const [rows, setRows] = useState([0])
   const [busy, setBusy] = useState(false)
   const [receiving, setReceiving] = useState(false)
@@ -116,6 +119,8 @@ export function PurchasesPage({ csrf, products, canCreate, canReceive, canReturn
     })))
     setRows(lines.map(([id]) => id))
     setSupplier(draft.supplier ? { ...draft.supplier, email: '', phone: '' } : null)
+    setSupplierDraft(!draft.supplier && (draft.supplier_name || draft.supplier_document)
+      ? { name: draft.supplier_name, document: draft.supplier_document } : undefined)
     setDraftInvoiceNumber(draft.invoice_number)
     setOrder(undefined)
     setShowDraft(false)
@@ -124,7 +129,7 @@ export function PurchasesPage({ csrf, products, canCreate, canReceive, canReturn
 
   function createOrder(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
-    if (!supplier || busy || productRow !== undefined) return
+    if (!supplier || busy || productRow !== undefined || registeringSupplier) return
     const data = new FormData(event.currentTarget)
     const items = rows.map((row) => ({
       product: Number(data.get('product-' + row)), quantity: Number(data.get('quantity-' + row)),
@@ -143,6 +148,19 @@ export function PurchasesPage({ csrf, products, canCreate, canReceive, canReturn
       const [detail, list] = await Promise.all([orderDetails(id), orderList()])
       setOrder(detail.order)
       setOrders(list.orders)
+    })
+  }
+
+  function registerInvoiceSupplier(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    if (!registeringSupplier || !canAddSupplier || busy) return
+    const data = Object.fromEntries(new FormData(event.currentTarget))
+    void act(async () => {
+      const result = await api<{ supplier: Customer }>('suppliers/', csrf, data)
+      setSupplier(result.supplier)
+      setSupplierDraft(undefined)
+      setRegisteringSupplier(false)
+      setNotice('Proveedor registrado y seleccionado en la orden.')
     })
   }
 
@@ -247,6 +265,15 @@ export function PurchasesPage({ csrf, products, canCreate, canReceive, canReturn
       {error && <p className="alert" role="alert">{error}</p>}
       {notice && <p className="notice" role="status">{notice}</p>}
       {showDraft && <InvoiceDraftPanel csrf={csrf} onUse={useDraft} onClose={() => setShowDraft(false)} />}
+      {registeringSupplier && <form className="panel" onSubmit={registerInvoiceSupplier}>
+        <h2>Registrar proveedor de la factura</h2>
+        <p>Confirma los datos del proveedor antes de guardar.</p>
+        <ContactInputs initial={supplierDraft} />
+        <div className="document-actions">
+          <button className="primary" disabled={busy}>Guardar y seleccionar proveedor</button>
+          <button type="button" disabled={busy} onClick={() => setRegisteringSupplier(false)}>Cancelar registro</button>
+        </div>
+      </form>}
       {productDraft && <form className="panel" onSubmit={registerInvoiceProduct}>
         <h2>Registrar producto de la factura</h2>
         <p>El inventario aumenta cuando recibas la mercancía.</p>
@@ -262,8 +289,11 @@ export function PurchasesPage({ csrf, products, canCreate, canReceive, canReturn
       </form>}
       {form && <form className="panel" onSubmit={createOrder}>
         <h2>Nueva orden de compra</h2>
-        <fieldset disabled={productRow !== undefined || busy}>
+        <fieldset disabled={productRow !== undefined || registeringSupplier || busy}>
         <div className="purchase-supplier"><CustomerPicker directory="suppliers" customer={supplier} onSelect={setSupplier} /></div>
+        {canAddSupplier && supplierDraft && !supplier && <div className="purchase-supplier">
+          <button type="button" onClick={() => setRegisteringSupplier(true)}>Preparar proveedor de la factura</button>
+        </div>}
         <div className="purchase-supplier">
           <label>Número de factura del proveedor (opcional)<input name="invoice" maxLength={80} defaultValue={draftInvoiceNumber} /></label>
         </div>
@@ -312,7 +342,7 @@ export function PurchasesPage({ csrf, products, canCreate, canReceive, canReturn
               Borrador con IA
             </button>
             <button className="primary" disabled={busy || receiving || returning} onClick={() => {
-              setOrder(undefined); setSupplier(null); setRows([0]); setDraftLines({}); setSelectedProducts({}); setDraftInvoiceNumber('')
+              setOrder(undefined); setSupplier(null); setSupplierDraft(undefined); setRows([0]); setDraftLines({}); setSelectedProducts({}); setDraftInvoiceNumber('')
               setForm(true); setError(''); setNotice('')
             }}>Nueva orden</button>
           </div>}

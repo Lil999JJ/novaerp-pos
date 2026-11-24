@@ -527,13 +527,18 @@ def product_amount(price, tax_rate, quantity):
 CONTACT_FIELDS = ("id", "name", "document", "email", "phone")
 
 
+def normalized_document(value):
+    document = re.sub(r"[-\s]", "", value)
+    return document if not document or re.fullmatch(r"(?:[0-9]{9}|[0-9]{11})", document) else None
+
+
 def save_contact(request, contact, response_key, conflict_message):
     data = body(request)
     name = string(data["name"], 140)
-    document = re.sub(r"[-\s]", "", string(data.get("document", ""), 24))
+    document = normalized_document(string(data.get("document", ""), 24))
     email = string(data.get("email", ""), 254)
     phone = string(data.get("phone", ""), 32)
-    if not name or (document and not re.fullmatch(r"(?:[0-9]{9}|[0-9]{11})", document)):
+    if not name or document is None or "\x00" in name or "\x00" in phone:
         return error("Escribe un nombre y revisa el RNC o la cédula.")
     if email:
         try:

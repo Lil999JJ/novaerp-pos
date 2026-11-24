@@ -54,6 +54,7 @@ class InvoiceDraftTests(TestCase):
         provider.assert_called_once_with(pdf, "application/pdf")
         draft = response.json()["draft"]
         self.assertEqual(draft["supplier"]["id"], supplier.pk)
+        self.assertEqual(draft["supplier_document"], "123456789")
         self.assertEqual(draft["currency"], "DOP")
         self.assertEqual(draft["lines"][0]["unit_cost"], "103.25")
         self.assertEqual(draft["lines"][1]["unit_cost"], "")
@@ -95,7 +96,7 @@ class InvoiceDraftTests(TestCase):
         self.assertEqual(PurchaseOrder.objects.get().lines.get().unit_cost, 80)
         self.assertFalse(StockMovement.objects.exists())
 
-    @patch("pos.invoice_draft.http.client.HTTPSConnection")
+    @patch("pos.gemini.http.client.HTTPSConnection")
     def test_provider_sends_the_binary_and_authenticates_with_a_header(self, connect):
         connection = connect.return_value
         response = connection.getresponse.return_value

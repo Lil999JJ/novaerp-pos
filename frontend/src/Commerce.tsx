@@ -13,6 +13,7 @@ export type Quote = QuoteSummary & {
   lines: { name: string; unit_price: string; quantity: number; tax: string }[]
 }
 type CatalogProduct = { id: number; name: string; sku: string; price: string }
+export type ContactFields = Pick<Customer, 'name' | 'document' | 'phone' | 'email'>
 type Directory = 'customers' | 'suppliers'
 
 const currency = new Intl.NumberFormat('es-DO', { style: 'currency', currency: 'DOP' })
@@ -71,6 +72,15 @@ export function CustomerPicker({ customer, onSelect, optional, directory = 'cust
   )
 }
 
+export function ContactInputs({ initial }: { initial?: Partial<ContactFields> | null }) {
+  return <div className="form-grid">
+    <label>Nombre o razón social<input name="name" defaultValue={initial?.name} maxLength={140} required /></label>
+    <label>RNC o cédula<input name="document" defaultValue={initial?.document ?? ''} maxLength={24} inputMode="numeric" /></label>
+    <label>Teléfono<input name="phone" type="tel" defaultValue={initial?.phone} maxLength={32} /></label>
+    <label>Correo electrónico<input name="email" type="email" defaultValue={initial?.email} maxLength={254} /></label>
+  </div>
+}
+
 export function CustomersPage({ csrf, canAdd, canEdit, directory = 'customers' }: {
   csrf?: string; canAdd: boolean; canEdit: boolean; directory?: Directory
 }) {
@@ -81,6 +91,9 @@ export function CustomersPage({ csrf, canAdd, canEdit, directory = 'customers' }
   const [busy, setBusy] = useState(false)
   const [formError, setFormError] = useState('')
   const [notice, setNotice] = useState('')
+  const [assisting, setAssisting] = useState(false)
+  const [suggested, setSuggested] = useState<ContactFields>()
+  const [existing, setExisting] = useState<Customer>()
   const editing = typeof editor === 'object' ? editor : null
   const label = directory === 'suppliers' ? 'Proveedor' : 'Cliente'
   const singular = label.toLowerCase()
@@ -88,12 +101,16 @@ export function CustomersPage({ csrf, canAdd, canEdit, directory = 'customers' }
 
   function selectEditor(customer: Customer | 'new' | null) {
     setEditor(customer)
+    setAssisting(false)
+    setSuggested(undefined)
+    setExisting(undefined)
     setFormError('')
     setNotice('')
   }
 
   function save(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
+    if (busy) return
     const data = Object.fromEntries(new FormData(event.currentTarget))
     setBusy(true)
     setFormError('')
@@ -107,17 +124,49 @@ export function CustomersPage({ csrf, canAdd, canEdit, directory = 'customers' }
       .finally(() => setBusy(false))
   }
 
+  function analyze(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    if (busy || !canAdd) return
+    const text = new FormData(event.currentTarget).get('text')
+    setBusy(true)
+    setExisting(undefined)
+    setFormError('')
+    void api<{ draft: ContactFields; existing: Customer | null }>(directory + '/draft/', csrf, { text })
+      .then((result) => {
+        if (result.existing) {
+          setExisting(result.existing)
+          return
+        }
+        setSuggested(result.draft)
+        setAssisting(false)
+        setEditor('new')
+      })
+      .catch((failure) => setFormError(message(failure)))
+      .finally(() => setBusy(false))
+  }
+
   return (
     <>
       {notice && <p className="notice" role="status">{notice}</p>}
+      {assisting && <form className="panel" onSubmit={analyze}>
+        <h2>Preparar ficha de {singular} con IA</h2>
+        <p>Al pulsar Analizar, el texto se envía a Google Gemini. Pega solo los datos necesarios de un contacto.</p>
+        <label>Datos del {singular}<textarea name="text" rows={4} maxLength={2000} required disabled={busy} /></label>
+        {existing && <p role="status">Ese documento ya está registrado a nombre de {existing.name} ({existing.document}).</p>}
+        {formError && <p className="alert" role="alert">{formError}</p>}
+        <div className="document-actions">
+          <button className="primary" disabled={busy}>{busy ? 'Analizando…' : 'Analizar con Gemini'}</button>
+          {existing && <button type="button" disabled={busy} onClick={() => {
+            if (canEdit) selectEditor(existing)
+            else { setSearch(existing.document ?? existing.name); selectEditor(null) }
+          }}>Consultar ficha existente</button>}
+          <button type="button" disabled={busy} onClick={() => selectEditor(null)}>Cancelar</button>
+        </div>
+      </form>}
       {editor && <form className="panel" onSubmit={save} key={editing?.id ?? 'new'}>
         <h2>{editing ? 'Editar ' + singular : 'Nuevo ' + singular}</h2>
-        <div className="form-grid">
-          <label>Nombre o razón social<input name="name" defaultValue={editing?.name} maxLength={140} required /></label>
-          <label>RNC o cédula<input name="document" defaultValue={editing?.document ?? ''} maxLength={24} inputMode="numeric" /></label>
-          <label>Teléfono<input name="phone" type="tel" defaultValue={editing?.phone} maxLength={32} /></label>
-          <label>Correo electrónico<input name="email" type="email" defaultValue={editing?.email} maxLength={254} /></label>
-        </div>
+        {suggested && <p>Confirma los datos del borrador antes de guardar.</p>}
+        <ContactInputs initial={editing ?? suggested} />
         {formError && <p className="alert" role="alert">{formError}</p>}
         <div className="document-actions">
           <button className="primary" disabled={busy}>Guardar {singular}</button>
@@ -129,7 +178,10 @@ export function CustomersPage({ csrf, canAdd, canEdit, directory = 'customers' }
           <label>Buscar {plural}<input value={search} maxLength={140}
             placeholder={directory === 'suppliers' ? 'Nombre o documento' : 'Nombre, documento o correo'}
             onChange={(event) => setSearch(event.target.value)} /></label>
-          {canAdd && <button className="primary" disabled={busy} onClick={() => selectEditor('new')}>Nuevo {singular}</button>}
+          {canAdd && <div className="document-actions">
+            <button className="primary" disabled={busy} onClick={() => selectEditor('new')}>Nuevo {singular}</button>
+            <button disabled={busy} onClick={() => { selectEditor(null); setAssisting(true) }}>Preparar con IA</button>
+          </div>}
         </div>
         {error && <p className="alert" role="alert">{error}</p>}
         {customers.length > 0 ? <div className="table-wrap"><table>
