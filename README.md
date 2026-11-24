@@ -56,6 +56,14 @@ En **Cierres de caja**, Supervisión puede filtrar los cierres por usuario del c
 y fecha de cierre en Santo Domingo, consultar el arqueo e imprimirlo. En una base
 existente, ejecuta `setup_roles` para habilitar el permiso del grupo Supervisión.
 
+## Edición de productos
+
+Inventario y Supervisión pueden editar los datos comerciales del producto y
+marcarlo como inactivo o reactivarlo. El filtro **Estado** permite encontrar los
+inactivos en Inventario. Los comprobantes históricos conservan sus datos y las
+existencias se ajustan desde **Movimientos**. Para actualizar los permisos en una
+base existente, ejecuta `setup_roles`.
+
 ## Despliegue
 
 La arquitectura prevista usa Cloudflare Pages para React, Render para Django

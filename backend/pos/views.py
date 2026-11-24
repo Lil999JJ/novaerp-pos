@@ -90,6 +90,7 @@ def user_data(user):
     return {
         "name": user.get_full_name() or user.get_username(),
         "manage_inventory": user.has_perm("pos.add_product"),
+        "change_products": user.has_perm("pos.change_product"),
         "sell": user.has_perm("pos.add_sale"),
         "view_sales": user.has_perm("pos.view_sale"),
         "view_shift_closings": user.has_perm("pos.view_shift"),
@@ -155,28 +156,43 @@ def sign_out(request):
     return JsonResponse({"user": None, "csrf": get_token(request)})
 
 
+PRODUCT_FIELDS = ("id", "sku", "name", "barcode", "price", "stock", "tax_rate", "active")
+
+
+def product_fields(data):
+    sku, name = string(data["sku"], 48), string(data["name"], 140)
+    barcode = string(data.get("barcode", ""), 48) or None
+    price, tax_rate = money(data["price"]), money(data.get("tax_rate", 0))
+    if not sku or not name or any("\x00" in value for value in (sku, name, barcode or "")):
+        raise ValueError("Completa el SKU y el nombre con valores válidos.")
+    if price <= ZERO or tax_rate > 100:
+        raise ValueError("Revisa el precio y el porcentaje de ITBIS.")
+    return {"sku": sku, "name": name, "barcode": barcode, "price": price, "tax_rate": tax_rate}
+
+
 @endpoint("GET", "POST")
 def products(request):
     if request.method == "GET":
-        rows = Product.objects.filter(active=True).values(
-            "id", "sku", "name", "barcode", "price", "stock", "tax_rate",
-        )
-        return JsonResponse({"products": list(rows)})
+        catalog = Product.objects.all()
+        if request.GET.get("include_inactive") == "1":
+            if not (request.user.has_perm("pos.change_product") or request.user.has_perm("pos.view_stockmovement")):
+                return error("No tienes permiso para consultar productos inactivos.", 403)
+        else:
+            catalog = catalog.filter(active=True)
+        return JsonResponse({"products": list(catalog.values(*PRODUCT_FIELDS))})
     if not request.user.has_perm("pos.add_product"):
         return error("No tienes permiso para registrar productos.", 403)
     data = body(request)
-    sku, name = string(data["sku"], 48), string(data["name"], 140)
-    barcode = string(data.get("barcode", ""), 48) or None
-    stock, price, tax_rate = data["stock"], money(data["price"]), money(data.get("tax_rate", 0))
-    if not sku or not name or type(stock) is not int or not 0 <= stock <= 1000000:
-        return error("Completa el SKU, nombre y stock inicial.")
-    if price <= ZERO or tax_rate > 100:
-        return error("Revisa el precio y el porcentaje de ITBIS.")
+    try:
+        fields = product_fields(data)
+    except ValueError as exc:
+        return error(str(exc))
+    stock = data["stock"]
+    if type(stock) is not int or not 0 <= stock <= 1000000:
+        return error("Revisa el stock inicial.")
     try:
         with transaction.atomic():
-            product = Product.objects.create(
-                sku=sku, name=name, barcode=barcode, stock=stock, price=price, tax_rate=tax_rate,
-            )
+            product = Product.objects.create(stock=stock, **fields)
             if stock:
                 StockMovement.objects.create(
                     product=product, actor=request.user, kind=StockMovement.Kind.OPENING,
@@ -185,6 +201,28 @@ def products(request):
     except IntegrityError:
         return error("El SKU o código de barras ya existe.", 409)
     return JsonResponse({"id": product.id}, status=201)
+
+
+@endpoint("POST")
+def product_detail(request, product_id):
+    if not request.user.has_perm("pos.change_product"):
+        return error("No tienes permiso para editar productos.", 403)
+    data = body(request)
+    if "stock" in data or type(data.get("active")) is not bool:
+        return error("Selecciona un estado válido. Las existencias se ajustan desde Movimientos.")
+    try:
+        fields = {**product_fields(data), "active": data["active"]}
+    except ValueError as exc:
+        return error(str(exc))
+    try:
+        with transaction.atomic():
+            product = Product.objects.filter(pk=product_id)
+            if not product.update(**fields):
+                return error("No encontramos el producto.", 404)
+            details = product.values(*PRODUCT_FIELDS).get()
+    except IntegrityError:
+        return error("El SKU o código de barras ya existe.", 409)
+    return JsonResponse({"product": details})
 
 
 def pending_payment_voids(cutoff=None):

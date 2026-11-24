@@ -18,7 +18,7 @@ import './App.css'
 import './Register.css'
 
 type User = {
-  name: string; manage_inventory: boolean; sell: boolean; view_sales: boolean; view_shift_closings: boolean
+  name: string; manage_inventory: boolean; change_products: boolean; sell: boolean; view_sales: boolean; view_shift_closings: boolean
   view_customers: boolean; add_customer: boolean; change_customer: boolean
   view_quotes: boolean; add_quote: boolean
   view_suppliers: boolean; add_supplier: boolean; change_supplier: boolean
@@ -28,7 +28,7 @@ type User = {
   return_sales: boolean
 }
 type Session = { user: User | null; csrf: string }
-type Product = { id: number; sku: string; name: string; barcode: string | null; price: string; tax_rate: string; stock: number }
+type Product = { id: number; sku: string; name: string; barcode: string | null; price: string; tax_rate: string; stock: number; active: boolean }
 type ShiftStatus = { shift: Shift | null; last_closed: Shift | null }
 type CashMovementRequest = { shift_id: number; reference: string; direction: string; amount: string; reason: string }
 type CartLine = { product: Product; quantity: number }
@@ -53,6 +53,9 @@ const date = new Intl.DateTimeFormat('es-DO', { dateStyle: 'medium', timeStyle: 
 const formatAmount = (amount: string) => currency.format(Number(amount))
 
 const api = <T,>(path: string, csrf?: string, payload?: unknown) => request<T>(path + '/', csrf, payload)
+const loadProducts = (user?: User | null) => request<{ products: Product[] }>(
+  user?.change_products || user?.view_movements ? 'products/?include_inactive=1' : 'products/',
+)
 
 function App() {
   const [session, setSession] = useState<Session>()
@@ -73,13 +76,15 @@ function App() {
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
   const [busy, setBusy] = useState(false)
-  const [showProductForm, setShowProductForm] = useState(false)
+  const [productForm, setProductForm] = useState<Product | 'new'>()
+  const [catalogFilter, setCatalogFilter] = useState('active')
   const [movementProduct, setMovementProduct] = useState<Product>()
   const [mobileMenu, setMobileMenu] = useState(false)
   const [showCloseShift, setShowCloseShift] = useState(false)
   const [showCashMovement, setShowCashMovement] = useState(false)
   const [cashAttempt, setCashAttempt] = useState<CashMovementRequest>()
   const productSearch = useRef<HTMLInputElement>(null)
+  const productFormHeading = useRef<HTMLHeadingElement>(null)
   const basketHeading = useRef<HTMLHeadingElement>(null)
   const receiptHeading = useRef<HTMLHeadingElement>(null)
   const user = session?.user
@@ -107,7 +112,7 @@ function App() {
   }, [])
   useEffect(() => {
     if (!user) return
-    void api<{ products: Product[] }>('products').then((data) => {
+    void loadProducts(user).then((data) => {
       setProducts(data.products)
       setCatalogState('ready')
     }).catch((err) => {
@@ -124,8 +129,14 @@ function App() {
   useEffect(() => {
     if (receipt) receiptHeading.current?.focus()
   }, [receipt])
+  useEffect(() => {
+    if (productForm) productFormHeading.current?.focus()
+  }, [productForm])
 
-  const filtered = products.filter((product) =>
+  const activeProducts = products.filter((product) => product.active)
+  const visibleProducts = page === 'Caja' || catalogFilter === 'active' ? activeProducts
+    : catalogFilter === 'inactive' ? products.filter((product) => !product.active) : products
+  const filtered = visibleProducts.filter((product) =>
     [product.name, product.sku, product.barcode].some((value) => value?.toLowerCase().includes(query.trim().toLowerCase())),
   )
   const subtotal = cart.reduce((sum, { product, quantity }) => sum + Math.round(Number(product.price) * 100) * quantity, 0)
@@ -174,7 +185,7 @@ function App() {
     if (!canScan || !code) return
     setNotice('')
     setError('')
-    const found = code.length <= 48 ? findScannedProduct(products, code) : undefined
+    const found = code.length <= 48 ? findScannedProduct(activeProducts, code) : undefined
     if (!found) {
       if (camera) setError('El código capturado no coincide con ningún producto del catálogo.')
       return
@@ -232,19 +243,44 @@ function App() {
     })
   }
 
-  function addProduct(event: FormEvent<HTMLFormElement>) {
+  function saveProduct(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
+    if (!productForm || busy || attemptFailed) return
     const data = Object.fromEntries(new FormData(event.currentTarget))
     void perform(async () => {
-      await api('products', csrf, { ...data, stock: Number(data.stock) })
-      setShowProductForm(false)
-      setNotice('Producto registrado.')
-      await refreshProducts()
+      if (productForm === 'new') {
+        await api('products', csrf, { ...data, stock: Number(data.stock) })
+        setProductForm(undefined)
+        setNotice('Producto registrado.')
+        await refreshProducts()
+        return
+      }
+      const { product } = await api<{ product: Product }>('products/' + productForm.id, csrf, {
+        ...data, active: data.active === 'true',
+      })
+      setProducts((current) => current.map((entry) => entry.id === product.id ? product : entry)
+        .sort((left, right) => left.name.localeCompare(right.name, 'es-DO') || left.id - right.id))
+      setMovementProduct((current) => current?.id === product.id ? product : current)
+      const line = cart.find((entry) => entry.product.id === product.id)
+      const quantity = product.active ? Math.min(product.stock, line?.quantity ?? 0) : 0
+      const changedCartTotal = line && (
+        quantity !== line.quantity || product.price !== line.product.price || product.tax_rate !== line.product.tax_rate
+      )
+      if (line) {
+        setCart((current) => current.flatMap((entry) => entry.product.id !== product.id
+          ? [entry] : quantity ? [{ product, quantity }] : []))
+      }
+      if (changedCartTotal) {
+        setCheckout(undefined)
+        setPayments([{ method: 'cash', amount: '', reference: '' }])
+      }
+      setNotice(changedCartTotal ? 'Producto actualizado. Revisa el carrito y los pagos antes de cobrar.' : 'Producto actualizado.')
+      setProductForm(undefined)
     })
   }
 
   async function refreshProducts() {
-    setProducts((await api<{ products: Product[] }>('products')).products)
+    setProducts((await loadProducts(user)).products)
     setCatalogState('ready')
   }
 
@@ -281,7 +317,7 @@ function App() {
       setCheckoutQuote(null)
       setPayments([{ method: 'cash', amount: '', reference: '' }])
       const [catalog, current] = await Promise.all([
-        api<{ products: Product[] }>('products'), api<{ shift: Shift | null }>('shift'),
+        loadProducts(user), api<{ shift: Shift | null }>('shift'),
       ])
       setProducts(catalog.products)
       setShift(current.shift)
@@ -298,6 +334,7 @@ function App() {
     setNotice('')
     setReceipt(undefined)
     setMovementProduct(undefined)
+    setProductForm(undefined)
     setMobileMenu(false)
     setShowCloseShift(false)
     setPage(nextPage)
@@ -363,6 +400,7 @@ function App() {
     ] },
   ]
   const initials = user.name.trim().split(/\s+/).slice(0, 2).map((part) => part.charAt(0)).join('').toUpperCase()
+  const editingProduct = productForm === 'new' ? undefined : productForm
 
   return (
     <div className="shell">
@@ -390,9 +428,11 @@ function App() {
             setSession(await api<Session>('logout', csrf, {}))
             setCart([]); setProducts([]); setShift(null); setClosing(null)
             setPayments([{ method: 'cash', amount: '', reference: '' }]); setReceipt(undefined)
-            setCheckout(undefined); setQuery(''); setShowProductForm(false)
+            setCheckout(undefined); setQuery('')
             setSaleCustomer(null); setCheckoutQuote(null)
             setMovementProduct(undefined)
+            setProductForm(undefined)
+            setCatalogFilter('active')
             setMobileMenu(false)
             setShowCloseShift(false)
             setShowCashMovement(false)
@@ -405,7 +445,8 @@ function App() {
         <header className="heading">
           <div><h1>{page}</h1></div>
           {page === 'Caja' && <span className={shift ? 'status open' : 'status'}>{shift ? 'Turno abierto' : 'Turno cerrado'}</span>}
-          {page === 'Inventario' && user.manage_inventory && <button className="primary" onClick={() => setShowProductForm(!showProductForm)}>{showProductForm ? 'Ocultar formulario' : 'Nuevo producto'}</button>}
+          {page === 'Inventario' && user.manage_inventory && <button className="primary" disabled={busy || attemptFailed}
+            onClick={() => setProductForm(productForm === 'new' ? undefined : 'new')}>Nuevo producto</button>}
         </header>
         {error && <div className="alert" role="alert">{error}</div>}
         {notice && <div className="notice" role="status">{notice}</div>}
@@ -442,33 +483,40 @@ function App() {
           <button type="button" disabled={busy || Boolean(cashAttempt)} onClick={() => setShowCashMovement(false)}>Cancelar</button>
         </form>}
         {page === 'Caja' && closing && <ShiftClosingDocument closing={closing} cashier={user.name} />}
-        {page === 'Inventario' && user.manage_inventory && showProductForm && <form className="panel product-form" onSubmit={addProduct}>
-          <h2>Registrar producto</h2>
+        {page === 'Inventario' && productForm && <form key={editingProduct?.id ?? 'new'} className="panel product-form" onSubmit={saveProduct}>
+          <h2 ref={productFormHeading} tabIndex={-1}>{editingProduct ? 'Editar producto' : 'Registrar producto'}</h2>
           <div className="form-grid">
-            <label>SKU<input name="sku" required maxLength={48} /></label>
-            <label>Nombre<input name="name" required maxLength={140} /></label>
-            <label>Código de barras<input name="barcode" maxLength={48} /></label>
-            <label>Precio antes de ITBIS<input name="price" type="number" min="0.01" step="0.01" required /></label>
-            <label>ITBIS (%)<input name="tax_rate" type="number" min="0" max="100" step="0.01" defaultValue="0" required /></label>
-            <label>Stock inicial<input name="stock" type="number" min="0" max="1000000" defaultValue="0" required /></label>
+            <label>SKU<input name="sku" required maxLength={48} defaultValue={editingProduct?.sku} /></label>
+            <label>Nombre<input name="name" required maxLength={140} defaultValue={editingProduct?.name} /></label>
+            <label>Código de barras<input name="barcode" maxLength={48} defaultValue={editingProduct?.barcode ?? ''} /></label>
+            <label>Precio antes de ITBIS<input name="price" type="number" min="0.01" max="9999999999.99"
+              step="0.01" defaultValue={editingProduct?.price} required /></label>
+            <label>ITBIS (%)<input name="tax_rate" type="number" min="0" max="100" step="0.01"
+              defaultValue={editingProduct?.tax_rate ?? '0'} required /></label>
+            {editingProduct ? <label>Estado del producto<select name="active" defaultValue={String(editingProduct.active)}>
+              <option value="true">Activo</option><option value="false">Inactivo</option>
+            </select></label> : <label>Stock inicial<input name="stock" type="number" min="0" max="1000000" defaultValue="0" required /></label>}
           </div>
-          <button className="primary" disabled={busy}>Guardar producto</button>
+          <div className="document-actions">
+            <button className="primary" disabled={busy || attemptFailed}>Guardar producto</button>
+            <button type="button" disabled={busy} onClick={() => setProductForm(undefined)}>Cancelar</button>
+          </div>
         </form>}
         {page === 'Clientes' && <CustomersPage csrf={csrf} canAdd={user.add_customer} canEdit={user.change_customer} />}
         {page === 'Proveedores' && <CustomersPage directory="suppliers" csrf={csrf} canAdd={user.add_supplier} canEdit={user.change_supplier} />}
-        {page === 'Compras' && <PurchasesPage csrf={csrf} products={products}
+        {page === 'Compras' && <PurchasesPage csrf={csrf} products={activeProducts}
           canCreate={user.add_purchase} canReceive={user.receive_purchase} onStockChange={refreshProducts} />}
         {page === 'Conciliación' && <ReconciliationPage csrf={csrf} canConfirm={user.confirm_payment} />}
         {page === 'Cierres de caja' && user.view_shift_closings && <ShiftClosingsPage />}
         {page === 'Reportes' && <SalesReportPage />}
-        {page === 'Cotizaciones' && <QuotesPage csrf={csrf} products={products}
+        {page === 'Cotizaciones' && <QuotesPage csrf={csrf} products={activeProducts}
           canAdd={user.add_quote && user.view_customers} canSell={user.sell && !hasItems && !attemptFailed && !busy}
           onConvert={loadQuote} />}
         {page === 'Ventas' ? <SalesHistory busy={busy} onOpenReceipt={openReceipt} />
           : (page === 'Caja' || page === 'Inventario') && <div className={page === 'Caja' ? 'register' : undefined}>
           <section className={page === 'Caja' ? 'panel catalog register-catalog' : 'panel catalog'}>
             <header className="catalog-heading">
-              <h2>{page === 'Caja' ? 'Catálogo de venta' : 'Inventario disponible'}</h2>
+              <h2>{page === 'Caja' ? 'Catálogo de venta' : 'Catálogo de inventario'}</h2>
               {page === 'Caja' && catalogState === 'ready' && <small>{filtered.length} {filtered.length === 1 ? 'producto' : 'productos'}</small>}
             </header>
             <div className={page === 'Caja' ? 'register-tools' : 'inventory-tools'}>
@@ -478,6 +526,10 @@ function App() {
                   value={query} onChange={(event) => setQuery(event.target.value)} onKeyDown={scan} />
                 {page === 'Caja' && <kbd aria-hidden="true">F2</kbd>}
               </div>
+              {page === 'Inventario' && (user.change_products || user.view_movements) &&
+                <label>Estado<select value={catalogFilter} onChange={(event) => setCatalogFilter(event.target.value)}>
+                  <option value="active">Activos</option><option value="inactive">Inactivos</option><option value="all">Todos</option>
+                </select></label>}
               {page === 'Caja' && (canScan
                 ? <BarcodeScanner onCode={(code) => addScannedProduct(code, true)} />
                 : <div className="barcode-scanner"><button type="button" aria-label="Escanear con cámara" disabled>
@@ -487,9 +539,9 @@ function App() {
             </div>
             {filtered.length ? <div className="table-wrap"><table>
               <thead><tr><th>Producto</th><th className="number">Stock</th><th className="number">Precio</th>
-                {(page === 'Caja' || user.view_movements) && <th aria-label="Acciones" />}</tr></thead>
+                {(page === 'Caja' || user.view_movements || user.change_products) && <th aria-label="Acciones" />}</tr></thead>
               <tbody>{filtered.map((product) => <tr key={product.id}>
-                <td><strong>{product.name}</strong><small>{product.sku}</small></td>
+                <td><strong>{product.name}</strong><small>{product.sku}{!product.active && ' · Inactivo'}</small></td>
                 <td className="number">{page === 'Caja' ? <span className={product.stock ? 'stock-label' : 'stock-label empty-stock'}>
                   {product.stock || 'Agotado'}
                 </span> : product.stock}</td>
@@ -497,14 +549,19 @@ function App() {
                 {page === 'Caja' && <td className="catalog-action"><button aria-label={'Agregar ' + product.name}
                   disabled={!canScan || product.stock <= (cart.find((line) => line.product.id === product.id)?.quantity ?? 0)}
                   onClick={() => changeQuantity(product, 1)}><Plus size={17} aria-hidden="true" /><span>Agregar</span></button></td>}
-                {page === 'Inventario' && user.view_movements && <td><button aria-label={'Ver movimientos de ' + product.name}
-                  onClick={() => setMovementProduct(product)}>Movimientos</button></td>}
+                {page === 'Inventario' && (user.view_movements || user.change_products) && <td><div className="document-actions">
+                  {user.change_products && <button type="button" aria-label={'Editar ' + product.name} disabled={busy || attemptFailed}
+                    onClick={() => setProductForm(product)}>Editar</button>}
+                  {user.view_movements && <button aria-label={'Ver movimientos de ' + product.name}
+                    onClick={() => setMovementProduct(product)}>Movimientos</button>}
+                </div></td>}
               </tr>)}</tbody>
             </table></div> : <div className="empty catalog-empty">
               {page === 'Caja' && <PackageOpen size={24} aria-hidden="true" />}
               {catalogState === 'failed' ? <button disabled={busy} onClick={() => void perform(refreshProducts)}>Volver a cargar productos</button>
                 : <p>{catalogState === 'loading' ? 'Cargando productos…'
-                  : query ? 'No encontramos productos con esa búsqueda.' : 'Todavía no hay productos en el catálogo.'}</p>}
+                  : query || (page === 'Inventario' && catalogFilter === 'inactive')
+                    ? 'No encontramos productos con esos filtros.' : 'Todavía no hay productos en el catálogo.'}</p>}
             </div>}
           </section>
           {page === 'Caja' && <section className="panel cart">

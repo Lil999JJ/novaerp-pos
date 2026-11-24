@@ -146,6 +146,36 @@ class CheckoutTests(TestCase):
         response = self.client.post("/api/products/", {}, content_type="application/json")
         self.assertEqual(response.status_code, 403)
 
+    def test_product_retirement_preserves_stock_and_ticket_and_can_be_reversed(self):
+        sale = self.checkout().json()["sale"]
+        Product.objects.filter(pk=self.product.pk).update(stock=4)
+        path = f"/api/products/{self.product.pk}/"
+        fields = {"sku": "A-1", "name": "Nuevo nombre", "barcode": "12345678", "price": "130",
+                  "tax_rate": "18", "active": False}
+
+        def save(**changes):
+            return self.client.post(path, fields | changes, content_type="application/json")
+
+        self.assertEqual(save().status_code, 403)
+        self.assertEqual(self.client.get("/api/products/?include_inactive=1").status_code, 403)
+        self.user.user_permissions.add(Permission.objects.get(content_type__app_label="pos", codename="change_product"))
+        self.assertEqual(save(stock=0).status_code, 400)
+        self.assertEqual(save(active="false").status_code, 400)
+        other = Product.objects.create(sku="B-1", name="Otro producto", price="20", barcode="87654321")
+        self.assertEqual(save(sku=other.sku).status_code, 409)
+        self.assertEqual(save(barcode=other.barcode).status_code, 409)
+        updated = save().json()["product"]
+        self.assertFalse(updated["active"])
+        self.assertEqual(updated["stock"], 4)
+        self.assertEqual([row["id"] for row in self.client.get("/api/products/").json()["products"]], [other.id])
+        self.assertEqual(len(self.client.get("/api/products/?include_inactive=1").json()["products"]), 2)
+        self.assertEqual(self.client.get(f'/api/sales/{sale["id"]}/').json()["sale"], sale)
+        self.payload["reference"] = str(uuid4())
+        self.assertEqual(self.checkout().status_code, 409)
+        self.assertTrue(save(active=True).json()["product"]["active"])
+        self.payload["payments"] = [{"method": "cash", "amount": "153.40"}]
+        self.assertEqual(self.checkout().status_code, 201)
+
     def test_ticket_preserves_original_sale_and_applies_history_permissions(self):
         response = self.checkout()
         self.assertEqual(response.status_code, 201)
