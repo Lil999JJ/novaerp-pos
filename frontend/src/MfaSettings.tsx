@@ -3,7 +3,7 @@ import { FloatingForm } from './FloatingForm'
 import { useState, type FormEvent } from 'react'
 import { api, message } from './api'
 
-export function AdminMfaSettings({ csrf, enabled, onEnabled }: {
+export function MfaSettings({ csrf, enabled, onEnabled }: {
   csrf: string; enabled: boolean; onEnabled: () => void
 }) {
   const { notify } = useToast()

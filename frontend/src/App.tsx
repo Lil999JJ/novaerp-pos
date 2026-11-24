@@ -3,7 +3,7 @@ import { FloatingForm } from './FloatingForm'
 import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from 'react'
 import {
   ArrowDown, Banknote, Barcode, Boxes, ChartNoAxesCombined, CreditCard, FileText, History, Landmark, LayoutDashboard,
-  LogOut, Menu, Minus, Moon, PackageOpen, Pencil, Plus, ReceiptText, Search, ShoppingBag, ShoppingBasket,
+  LogOut, Menu, Minus, Moon, PackageOpen, Pencil, Plus, ReceiptText, Search, ShieldCheck, ShoppingBag, ShoppingBasket,
   Store, Sun, Truck, UsersRound, Wallet, X,
 } from 'lucide-react'
 import { api as request, ApiError, message } from './api'
@@ -18,7 +18,7 @@ import { InventoryReport } from './InventoryReport'
 import { ProductImport } from './ProductImport'
 import { UserManagement } from './UserManagement'
 import { PasswordRecoveryForm, type RecoveryLink } from './PasswordRecovery'
-import { AdminMfaSettings } from './AdminMfaSettings'
+import { MfaSettings } from './MfaSettings'
 import { AccessLayout, AccessPassword } from './AccessLayout'
 import { AuditLog } from './AuditLog'
 import { Payables } from './Payables'
@@ -553,7 +553,7 @@ function App() {
     <section className="access-form">
       <header><h1>Protege tu cuenta</h1><p>Configura la verificación en dos pasos para acceder al sistema.</p></header>
       {error && <p className="alert" role="alert">{error}</p>}
-      <AdminMfaSettings csrf={csrf} enabled={false} onEnabled={() =>
+      <MfaSettings csrf={csrf} enabled={false} onEnabled={() =>
         setSession((current) => current?.user
           ? { ...current, user: { ...current.user, mfa_enabled: true, mfa_setup_required: false } } : current)
       } />
@@ -587,8 +587,10 @@ function App() {
     ] },
     { title: 'Administración', items: [
       { label: 'Usuarios', icon: UsersRound, visible: user.manage_users },
-      { label: 'Mi seguridad', icon: Landmark, visible: user.manage_users },
       { label: 'Bitácora', icon: FileText, visible: user.view_audit_log },
+    ] },
+    { title: 'Cuenta', items: [
+      { label: 'Mi seguridad', icon: ShieldCheck, visible: true },
     ] },
   ]
   const initials = user.name.trim().split(/\s+/).slice(0, 2).map((part) => part.charAt(0)).join('').toUpperCase()
@@ -786,7 +788,7 @@ function App() {
         {page === 'Reporte de inventario' && user.view_movements && <InventoryReport />}
         {page === 'Usuarios' && user.manage_users && csrf && <UserManagement csrf={csrf} />}
         {page === 'Bitácora' && user.view_audit_log && <AuditLog />}
-        {page === 'Mi seguridad' && user.manage_users && csrf && <AdminMfaSettings csrf={csrf} enabled={user.mfa_enabled}
+        {page === 'Mi seguridad' && csrf && <MfaSettings csrf={csrf} enabled={user.mfa_enabled}
           onEnabled={() => setSession((current) => current?.user
             ? { ...current, user: { ...current.user, mfa_enabled: true } } : current)} />}
         {page === 'Cotizaciones' && <QuotesPage csrf={csrf} products={activeProducts}

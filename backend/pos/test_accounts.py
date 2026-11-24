@@ -96,6 +96,8 @@ class AccountTests(TestCase):
         self.assertEqual(guarded.post(target, {"roles": ["Finanzas"]}, content_type="application/json").status_code, 403)
         custom = Group.objects.create(name="Grupo interno")
         self.operator.groups.add(custom)
+        self.operator.set_password(self.password)
+        self.operator.save(update_fields=["password"])
         runtime = Client()
         runtime.force_login(self.operator)
         self.assertEqual(runtime.get("/api/shift/").status_code, 200)
@@ -106,6 +108,9 @@ class AccountTests(TestCase):
         self.assertEqual(response.status_code, 200, response.json())
         self.assertEqual(response.json()["user"]["roles"], ["Finanzas"])
         self.assertTrue(self.operator.groups.filter(pk=custom.pk).exists())
+        self.assertEqual(runtime.get("/api/shift/").status_code, 401)
+        credentials = {"username": self.operator.username, "password": self.password}
+        self.assertEqual(runtime.post("/api/login/", credentials, content_type="application/json").status_code, 200)
         self.assertEqual(runtime.get("/api/shift/").status_code, 403)
         self.assertEqual(runtime.get("/api/reconciliation/").status_code, 200)
 

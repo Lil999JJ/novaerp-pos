@@ -153,6 +153,7 @@ export function UserManagement({ csrf }: { csrf: string }) {
         </div>}
         <fieldset disabled={saving}>
           <legend>Roles de NovaERP</legend>
+          {editor !== 'new' && <p>Si cambias los roles, el usuario tendrá que volver a iniciar sesión.</p>}
           <div className="user-role-options">{directory?.roles.map((role) => <label key={role}>
             <input className="check-input" type="checkbox" name="roles" value={role}
               defaultChecked={editor !== 'new' && editor.roles.includes(role)} />{role}

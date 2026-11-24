@@ -27,8 +27,6 @@ from .views import body, endpoint, error, string, string_password, user_data
 @endpoint("POST", allow_mfa_setup=True)
 def start_setup(request):
     user = request.user
-    if not user.is_superuser:
-        return error("La activación está disponible para cuentas administradoras.", 403)
     password = string_password(body(request).get("password"))
     if AdministratorMFA.objects.filter(user=user).exists():
         return error("La cuenta ya tiene un autenticador configurado.", 409)
@@ -51,8 +49,6 @@ def start_setup(request):
 
 @endpoint("POST", allow_mfa_setup=True)
 def finish_setup(request):
-    if not request.user.is_superuser:
-        return error("La activación está disponible para cuentas administradoras.", 403)
     stage = pending_stage(request, ENROLLMENT)
     if not stage:
         return error("La configuración venció. Iníciala de nuevo.", 410)
@@ -60,7 +56,7 @@ def finish_setup(request):
     if not allow("mfa-enrollment-code", request.user.pk, 10, 300):
         return error("Demasiados intentos. Espera cinco minutos.", 429)
     with transaction.atomic():
-        user = User.objects.select_for_update().filter(pk=request.user.pk, is_superuser=True, is_active=True).first()
+        user = User.objects.select_for_update().filter(pk=request.user.pk, is_active=True).first()
         if (not user or not constant_time_compare(user.get_session_auth_hash(), stage["auth_hash"])
                 or request.session.get(SESSION_VERSION_KEY) != session_version(request.user.pk)):
             return error("La sesión cambió. Vuelve a iniciar sesión.", 401)

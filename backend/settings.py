@@ -4,10 +4,17 @@ from pathlib import Path
 
 import dj_database_url
 
+from pos.roles import ROLE_PERMISSIONS
+
 BASE_DIR = Path(__file__).resolve().parent
 DEBUG = os.getenv("DJANGO_DEBUG") == "1"
 NOVAERP_MFA_KEY = os.getenv("NOVAERP_MFA_KEY", "")
 NOVAERP_REQUIRE_ADMIN_MFA = not DEBUG
+NOVAERP_REQUIRE_MFA_ROLES = frozenset(
+    role.strip() for role in os.getenv("NOVAERP_REQUIRE_MFA_ROLES", "").split(",") if role.strip()
+)
+if NOVAERP_REQUIRE_MFA_ROLES != {"*"} and NOVAERP_REQUIRE_MFA_ROLES.difference(ROLE_PERMISSIONS):
+    raise RuntimeError("NOVAERP_REQUIRE_MFA_ROLES debe contener roles de NovaERP o solo *.")
 NOVAERP_EDGE_SECRET = os.getenv("NOVAERP_EDGE_SECRET", "")
 GEMINI_API_KEY = os.getenv("GEMINI_API_KEY", "").strip()
 NOVAERP_GEMINI_MODEL = os.getenv("NOVAERP_GEMINI_MODEL", "gemini-3.5-flash-lite").strip()

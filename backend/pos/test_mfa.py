@@ -3,13 +3,14 @@ from unittest.mock import patch
 
 import pyotp
 from cryptography.fernet import Fernet
-from django.contrib.auth.models import User
+from django.contrib.auth.models import Group, User
 from django.core.management import call_command
 from django.core.management.base import CommandError
 from django.test import Client, TestCase, override_settings
 from django.utils import timezone
 
 from .models import AdministratorMFA
+from .roles import ROLE_PERMISSIONS
 
 
 @override_settings(NOVAERP_MFA_KEY=Fernet.generate_key().decode("ascii"))
@@ -106,3 +107,48 @@ class AdministratorMFATests(TestCase):
         response = self.post(self.client, "/api/login/", username=self.admin.username, password=self.password)
         self.assertEqual(response.status_code, 200)
         self.assertFalse(response.json()["user"]["mfa_enabled"])
+
+    @override_settings(NOVAERP_REQUIRE_MFA_ROLES={"Finanzas"})
+    def test_role_policy_accepts_multiple_roles_and_enrollment_keeps_permissions(self):
+        call_command("setup_roles", stdout=StringIO())
+        operator = User.objects.create_user("operador-mfa", password=self.password)
+        cashier, finance = (Group.objects.get(name=name) for name in ("Caja", "Finanzas"))
+        operator.groups.add(cashier)
+        self.client.force_login(operator)
+        self.assertFalse(self.client.get("/api/session/").json()["user"]["mfa_setup_required"])
+        operator.groups.add(finance)
+        self.assertTrue(self.client.get("/api/session/").json()["user"]["mfa_setup_required"])
+        self.assertEqual(self.client.get("/api/shift/").status_code, 403)
+
+        timestamp = int(timezone.now().timestamp())
+        with patch("pos.mfa.now_seconds", return_value=timestamp):
+            response = self.post(self.client, "/api/mfa/setup/", password=self.password)
+            self.assertEqual(response.status_code, 200, response.json())
+            totp = pyotp.TOTP(response.json()["secret"])
+            self.assertEqual(self.post(self.client, "/api/mfa/enable/", code=totp.at(timestamp)).status_code, 201)
+        user = self.client.get("/api/session/").json()["user"]
+        self.assertTrue(user["mfa_enabled"])
+        self.assertFalse(user["mfa_setup_required"])
+        self.assertEqual(self.client.get("/api/shift/").status_code, 200)
+        self.assertEqual(self.client.get("/api/admin/users/").status_code, 403)
+
+        fresh = Client()
+        result = self.post(fresh, "/api/login/", username=operator.username, password=self.password)
+        self.assertTrue(result.json()["mfa_required"])
+        self.assertEqual(fresh.get("/api/shift/").status_code, 401)
+        with patch("pos.mfa.now_seconds", return_value=timestamp + 30):
+            self.assertEqual(self.post(fresh, "/api/mfa/verify/", code=totp.at(timestamp + 30)).status_code, 200)
+        self.assertEqual(fresh.get("/api/shift/").status_code, 200)
+
+    @override_settings(NOVAERP_REQUIRE_MFA_ROLES={"*"})
+    def test_all_accounts_can_enroll_when_mfa_is_required(self):
+        for role in ROLE_PERMISSIONS:
+            with self.subTest(role=role):
+                group = Group.objects.create(name=role)
+                user = User.objects.create_user(f"operador-{group.pk}", password=self.password)
+                user.groups.add(group)
+                client = Client()
+                client.force_login(user)
+                self.assertTrue(client.get("/api/session/").json()["user"]["mfa_setup_required"])
+                self.assertEqual(client.get("/api/dashboard/").status_code, 403)
+                self.assertEqual(self.post(client, "/api/mfa/setup/", password=self.password).status_code, 200)

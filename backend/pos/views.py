@@ -9,7 +9,6 @@ from uuid import UUID
 
 from django.contrib.auth import authenticate, login, logout
 from django.contrib.auth.models import User
-from django.conf import settings
 from django.core.exceptions import RequestDataTooBig, ValidationError
 from django.core.paginator import InvalidPage, Paginator
 from django.core.validators import validate_email
@@ -21,7 +20,7 @@ from django.utils import timezone
 
 from .audit import record_audit
 from .ledger import sum_cents
-from .mfa import LOGIN_CHALLENGE, pending_stage, stage_expiry
+from .mfa import LOGIN_CHALLENGE, pending_stage, requires_mfa, stage_expiry
 from .models import (
     AdministratorMFA, AuditEvent, CashMovement, Customer, CustomerCollectionRefund, CustomerReceivable, Payment, Product,
     Quote, QuoteLine, ReturnPayment, Sale, SaleLine, Shift, StockMovement,
@@ -48,10 +47,6 @@ def csrf_rejected(request, reason=""):
     return error("La sesión cambió. Recarga la página e inténtalo de nuevo.", 403)
 
 
-def admin_mfa_required(user):
-    return settings.NOVAERP_REQUIRE_ADMIN_MFA and user.is_superuser and not AdministratorMFA.objects.filter(user=user).exists()
-
-
 def endpoint(*methods, public=False, allow_mfa_setup=False):
     def decorate(view):
         @wraps(view)
@@ -61,7 +56,8 @@ def endpoint(*methods, public=False, allow_mfa_setup=False):
                 response["Allow"] = ", ".join(methods)
             elif not public and not request.user.is_authenticated:
                 response = error("Inicia sesión.", 401)
-            elif not allow_mfa_setup and not public and admin_mfa_required(request.user):
+            elif (not allow_mfa_setup and not public and requires_mfa(request.user)
+                  and not AdministratorMFA.objects.filter(user=request.user).exists()):
                 response = error("Configura la verificación en dos pasos para continuar.", 403)
             else:
                 try:
@@ -101,11 +97,12 @@ def string(value, limit):
 def user_data(user):
     if not user.is_authenticated:
         return None
+    mfa_enabled = AdministratorMFA.objects.filter(user=user).exists()
     return {
         "name": user.get_full_name() or user.get_username(),
         "manage_users": user.is_superuser,
-        "mfa_enabled": user.is_superuser and AdministratorMFA.objects.filter(user=user).exists(),
-        "mfa_setup_required": admin_mfa_required(user),
+        "mfa_enabled": mfa_enabled,
+        "mfa_setup_required": not mfa_enabled and requires_mfa(user),
         "manage_inventory": user.has_perm("pos.add_product"),
         "change_products": user.has_perm("pos.change_product"),
         "sell": user.has_perm("pos.add_sale"),

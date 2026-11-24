@@ -31,6 +31,13 @@ def stage_expiry():
     return now_seconds() + int(STAGE_LIFETIME.total_seconds())
 
 
+def requires_mfa(user):
+    if user.is_superuser and settings.NOVAERP_REQUIRE_ADMIN_MFA:
+        return True
+    roles = settings.NOVAERP_REQUIRE_MFA_ROLES
+    return "*" in roles or (bool(roles) and user.groups.filter(name__in=roles).exists())
+
+
 def secret_cipher():
     key = settings.NOVAERP_MFA_KEY
     if not key and settings.DEBUG:

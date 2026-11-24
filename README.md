@@ -83,6 +83,7 @@ administradoras y las cuentas marcadas como personal de Django se gestionan
 fuera de esta pantalla.
 
 **Cerrar sesiones** obliga al usuario a iniciar sesión de nuevo en cada equipo.
+Cambiar los roles de una cuenta también cierra sus sesiones activas.
 **Desactivar** bloquea el acceso y también revoca las sesiones existentes. Al
 reactivar una cuenta, el usuario debe volver a entrar. Si había un turno abierto,
 el turno y sus movimientos quedan guardados.
@@ -92,7 +93,7 @@ Para recuperar una contraseña, Administración verifica la identidad y usa
 entrega directamente a la persona. Generar otro enlace invalida el anterior.
 Al guardarse la nueva contraseña, se cierran las sesiones previas de esa cuenta.
 
-Cada cuenta administradora puede activar MFA en **Administración → Mi seguridad**
+Cada cuenta puede activar MFA en **Cuenta → Mi seguridad**
 con una app autenticadora. Durante la activación se muestran seis códigos de
 respaldo de un solo uso. Guarda esos códigos antes de cerrar la pantalla. La
 activación revoca las otras sesiones de esa cuenta. En el siguiente inicio de
@@ -101,6 +102,15 @@ sesión se pedirá un código del autenticador o uno de respaldo.
 En producción, define `NOVAERP_MFA_KEY` en el entorno de Django con una clave
 Fernet. El entorno local de desarrollo admite una clave derivada de su secreto
 de Django. Conserva la clave asociada a los datos al restaurar una copia.
+
+Administración requiere MFA en producción. Para exigirlo también a roles
+operativos, define `NOVAERP_REQUIRE_MFA_ROLES` en Django con los nombres exactos
+separados por comas, por ejemplo `Finanzas,Supervisión,Auditoría`. Los roles
+disponibles son Caja, Inventario, Compras, Finanzas, Supervisión y Auditoría.
+Usa `*` para exigir MFA a todas las cuentas. Si una cuenta tiene varios roles,
+basta con que uno lo requiera. Deja la variable vacía para que los roles
+operativos puedan activarlo voluntariamente. Las cuentas obligadas que aún no
+lo han configurado deben hacerlo antes de acceder a los módulos.
 
 Si se pierde el autenticador, un operador de confianza del servidor puede
 ejecutar `manage.py reset_admin_mfa USUARIO --confirm` después de verificar la

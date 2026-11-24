@@ -111,6 +111,7 @@ def change_roles(request, user_id):
         if before != after:
             user.groups.remove(*(role for role in previous if role.name not in after))
             user.groups.add(*roles)
+            UserSessionVersion.objects.update_or_create(user=user, defaults={"version": uuid4()})
             record_audit(AuditEvent.Action.ROLES_CHANGED, request.user, user.pk, user.username,
                          f"Antes: {', '.join(before) or 'Sin roles'} · Después: {', '.join(after)}")
     return JsonResponse({"user": account_data(user, roles)})
