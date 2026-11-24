@@ -1,3 +1,4 @@
+import { FloatingFilters } from './FloatingForm'
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { api, message } from './api'
 import { cashDirections, methods } from './payments'
@@ -136,16 +137,18 @@ export function ShiftClosingsPage() {
 
   return (
     <>
-      <form className="panel finance-filters" onSubmit={search}>
-        <label>Usuario del cajero<input type="search" maxLength={150} value={filters.cashier}
-          onChange={(event) => setFilters({ ...filters, cashier: event.target.value })} /></label>
-        <label>Desde<input type="date" value={filters.start} max={filters.end || undefined}
-          onChange={(event) => setFilters({ ...filters, start: event.target.value })} /></label>
-        <label>Hasta<input type="date" value={filters.end} min={filters.start || undefined}
-          onChange={(event) => setFilters({ ...filters, end: event.target.value })} /></label>
-        <button className="primary">Buscar</button>
-        <button type="button" onClick={() => { setFilters(emptyFilters); load({ ...emptyFilters, page: 1 }) }}>Limpiar</button>
-      </form>
+      <FloatingFilters>
+        <form className="panel finance-filters" onSubmit={search}>
+          <label>Usuario del cajero<input type="search" maxLength={150} value={filters.cashier}
+            onChange={(event) => setFilters({ ...filters, cashier: event.target.value })} /></label>
+          <label>Desde<input type="date" value={filters.start} max={filters.end || undefined}
+            onChange={(event) => setFilters({ ...filters, start: event.target.value })} /></label>
+          <label>Hasta<input type="date" value={filters.end} min={filters.start || undefined}
+            onChange={(event) => setFilters({ ...filters, end: event.target.value })} /></label>
+          <button className="primary">Buscar</button>
+          <button type="button" onClick={() => { setFilters(emptyFilters); load({ ...emptyFilters, page: 1 }) }}>Limpiar</button>
+        </form>
+      </FloatingFilters>
       <section className="panel" aria-busy={!history && !error}>
         <h2>Historial de cierres</h2>
         {error ? <><p className="alert" role="alert">{error}</p>

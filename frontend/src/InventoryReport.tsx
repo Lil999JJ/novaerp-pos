@@ -1,3 +1,4 @@
+import { FloatingFilters } from './FloatingForm'
 import { useEffect, useState, type FormEvent } from 'react'
 import { api, message } from './api'
 
@@ -75,20 +76,22 @@ export function InventoryReport() {
 
   const exportUrl = '/api/' + path + '?' + new URLSearchParams({ ...query.filters, format: 'csv' })
   return <>
-    <form className="panel finance-filters inventory-report-filters" onSubmit={search}>
-      <label>Producto<input type="search" maxLength={140} value={filters.q} placeholder="Nombre, SKU o código de barras"
-        onChange={(event) => setFilters({ ...filters, q: event.target.value })} /></label>
-      <label>Estado<select value={filters.status}
-        onChange={(event) => setFilters({ ...filters, status: event.target.value as keyof typeof filtersByStock })}>
-        {Object.entries(filtersByStock).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
-      </select></label>
-      <label>Límite de stock bajo<input type="number" min="0" max="2147483647" step="1" required value={filters.low}
-        onChange={(event) => setFilters({ ...filters, low: event.target.value })} /></label>
-      <button className="primary" disabled={printing}>Consultar</button>
-      <button type="button" disabled={printing} onClick={() => {
-        setFilters(initialFilters); load({ filters: initialFilters, page: 1 })
-      }}>Limpiar</button>
-    </form>
+    <FloatingFilters>
+      <form className="panel finance-filters inventory-report-filters" onSubmit={search}>
+        <label>Producto<input type="search" maxLength={140} value={filters.q} placeholder="Nombre, SKU o código de barras"
+          onChange={(event) => setFilters({ ...filters, q: event.target.value })} /></label>
+        <label>Estado<select value={filters.status}
+          onChange={(event) => setFilters({ ...filters, status: event.target.value as keyof typeof filtersByStock })}>
+          {Object.entries(filtersByStock).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+        </select></label>
+        <label>Límite de stock bajo<input type="number" min="0" max="2147483647" step="1" required value={filters.low}
+          onChange={(event) => setFilters({ ...filters, low: event.target.value })} /></label>
+        <button className="primary" disabled={printing}>Consultar</button>
+        <button type="button" disabled={printing} onClick={() => {
+          setFilters(initialFilters); load({ filters: initialFilters, page: 1 })
+        }}>Limpiar</button>
+      </form>
+    </FloatingFilters>
     <section className="panel stock-report" aria-busy={!report && !error}>
       <header className="section-actions">
         <div>

@@ -1,3 +1,4 @@
+import { FloatingForm } from './FloatingForm'
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { api, message } from './api'
 
@@ -148,31 +149,33 @@ export function CustomersPage({ csrf, canAdd, canEdit, directory = 'customers' }
   return (
     <>
       {notice && <p className="notice" role="status">{notice}</p>}
-      {assisting && <form className="panel" onSubmit={analyze}>
-        <h2>Preparar ficha de {singular} con IA</h2>
-        <p>Al pulsar Analizar, el texto se envía a Google Gemini. Pega solo los datos necesarios de un contacto.</p>
-        <label>Datos del {singular}<textarea name="text" rows={4} maxLength={2000} required disabled={busy} /></label>
-        {existing && <p role="status">Ese documento ya está registrado a nombre de {existing.name} ({existing.document}).</p>}
-        {formError && <p className="alert" role="alert">{formError}</p>}
-        <div className="document-actions">
-          <button className="primary" disabled={busy}>{busy ? 'Analizando…' : 'Analizar con Gemini'}</button>
-          {existing && <button type="button" disabled={busy} onClick={() => {
-            if (canEdit) selectEditor(existing)
-            else { setSearch(existing.document ?? existing.name); selectEditor(null) }
-          }}>Consultar ficha existente</button>}
-          <button type="button" disabled={busy} onClick={() => selectEditor(null)}>Cancelar</button>
-        </div>
-      </form>}
-      {editor && <form className="panel" onSubmit={save} key={editing?.id ?? 'new'}>
-        <h2>{editing ? 'Editar ' + singular : 'Nuevo ' + singular}</h2>
-        {suggested && <p>Confirma los datos del borrador antes de guardar.</p>}
-        <ContactInputs initial={editing ?? suggested} />
-        {formError && <p className="alert" role="alert">{formError}</p>}
-        <div className="document-actions">
-          <button className="primary" disabled={busy}>Guardar {singular}</button>
-          <button type="button" disabled={busy} onClick={() => selectEditor(null)}>Cancelar</button>
-        </div>
-      </form>}
+      {assisting && <FloatingForm title={`Preparar ficha de ${singular} con IA`} busy={busy} onClose={() => selectEditor(null)}>
+        <form className="panel" onSubmit={analyze}>
+          <p>Al pulsar Analizar, el texto se envía a Google Gemini. Pega solo los datos necesarios de un contacto.</p>
+          <label>Datos del {singular}<textarea name="text" rows={4} maxLength={2000} required disabled={busy} /></label>
+          {existing && <p role="status">Ese documento ya está registrado a nombre de {existing.name} ({existing.document}).</p>}
+          {formError && <p className="alert" role="alert">{formError}</p>}
+          <div className="document-actions">
+            <button className="primary" disabled={busy}>{busy ? 'Analizando…' : 'Analizar con Gemini'}</button>
+            {existing && <button type="button" disabled={busy} onClick={() => {
+              if (canEdit) selectEditor(existing)
+              else { setSearch(existing.document ?? existing.name); selectEditor(null) }
+            }}>Consultar ficha existente</button>}
+            <button type="button" disabled={busy} onClick={() => selectEditor(null)}>Cancelar</button>
+          </div>
+        </form>
+      </FloatingForm>}
+      {editor && <FloatingForm title={(editing ? 'Editar ' : 'Nuevo ') + singular} busy={busy} onClose={() => selectEditor(null)}>
+        <form className="panel" onSubmit={save} key={editing?.id ?? 'new'}>
+          {suggested && <p>Confirma los datos del borrador antes de guardar.</p>}
+          <ContactInputs initial={editing ?? suggested} />
+          {formError && <p className="alert" role="alert">{formError}</p>}
+          <div className="document-actions">
+            <button className="primary" disabled={busy}>Guardar {singular}</button>
+            <button type="button" disabled={busy} onClick={() => selectEditor(null)}>Cancelar</button>
+          </div>
+        </form>
+      </FloatingForm>}
       <section className="panel">
         <div className="section-actions">
           <label>Buscar {plural}<input value={search} maxLength={140}
@@ -257,31 +260,32 @@ export function QuotesPage({ csrf, products, canAdd, canSell, onConvert }: {
   return (
     <>
       {error && <p className="alert" role="alert">{error}</p>}
-      {showForm && <form className="panel" onSubmit={createQuote}>
-        <h2>Nueva cotización</h2>
-        <div className="form-grid">
-          <CustomerPicker customer={customer} onSelect={setCustomer} />
-          <label>Válida hasta<input type="date" name="expires_on" required /></label>
-        </div>
-        {rows.map((row) => <div className="quote-line-form" key={row}>
-          <label>Producto<select name={'product-' + row} defaultValue="" required>
-            <option value="" disabled>Selecciona un producto</option>
-            {products.map((product) => <option key={product.id} value={product.id}>
-              {product.name} · {product.sku} · {amount(product.price)}
-            </option>)}
-          </select></label>
-          <label>Cantidad<input name={'quantity-' + row} type="number" min="1" max="10000" defaultValue="1" required /></label>
-          {rows.length > 1 && <button type="button" onClick={() => setRows((current) => current.filter((id) => id !== row))}>Quitar línea</button>}
-        </div>)}
-        <div className="document-actions">
-          <button type="button" disabled={rows.length >= 100} onClick={() => {
-            const row = nextRow.current++
-            setRows((current) => [...current, row])
-          }}>Agregar producto</button>
-          <button className="primary" disabled={busy || !customer || products.length === 0}>Guardar cotización</button>
-          <button type="button" disabled={busy} onClick={() => setShowForm(false)}>Cancelar</button>
-        </div>
-      </form>}
+      {showForm && <FloatingForm title="Nueva cotización" busy={busy} error={error} onClose={() => setShowForm(false)}>
+        <form className="panel" onSubmit={createQuote}>
+          <div className="form-grid">
+            <CustomerPicker customer={customer} onSelect={setCustomer} />
+            <label>Válida hasta<input type="date" name="expires_on" required /></label>
+          </div>
+          {rows.map((row) => <div className="quote-line-form" key={row}>
+            <label>Producto<select name={'product-' + row} defaultValue="" required>
+              <option value="" disabled>Selecciona un producto</option>
+              {products.map((product) => <option key={product.id} value={product.id}>
+                {product.name} · {product.sku} · {amount(product.price)}
+              </option>)}
+            </select></label>
+            <label>Cantidad<input name={'quantity-' + row} type="number" min="1" max="10000" defaultValue="1" required /></label>
+            {rows.length > 1 && <button type="button" onClick={() => setRows((current) => current.filter((id) => id !== row))}>Quitar línea</button>}
+          </div>)}
+          <div className="document-actions">
+            <button type="button" disabled={rows.length >= 100} onClick={() => {
+              const row = nextRow.current++
+              setRows((current) => [...current, row])
+            }}>Agregar producto</button>
+            <button className="primary" disabled={busy || !customer || products.length === 0}>Guardar cotización</button>
+            <button type="button" disabled={busy} onClick={() => setShowForm(false)}>Cancelar</button>
+          </div>
+        </form>
+      </FloatingForm>}
       <section className="panel">
         <div className="section-actions">
           <h2>Cotizaciones recientes</h2>

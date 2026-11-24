@@ -1,3 +1,4 @@
+import { FloatingForm } from './FloatingForm'
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { api, ApiError, message } from './api'
 
@@ -100,19 +101,21 @@ export function StockCounts({ productId, csrf, snapshot, canRecord, canReview, o
       </div>
       {notice && <p className="notice" role="status">{notice}</p>}
       {error && <p className="alert" role="alert">{error}</p>}
-      {recording && countSnapshot && <form className="count-form" onSubmit={record}>
-        <p>Saldo al iniciar el conteo <strong>{countSnapshot.stock}</strong></p>
-        <div className="form-grid">
-          <label>Unidades contadas<input type="number" min="0" max="2147483647" step="1" required value={counted}
-            onChange={(event) => setCounted(event.target.value)} disabled={busy} /></label>
-          <label>Motivo<input maxLength={240} value={reason} required
-            onChange={(event) => setReason(event.target.value)} disabled={busy} /></label>
-        </div>
-        <div className="document-actions">
-          <button className="primary" disabled={busy}>Guardar conteo</button>
-          <button type="button" disabled={busy} onClick={() => { reference.current = undefined; setRecording(false) }}>Cancelar</button>
-        </div>
-      </form>}
+      {recording && countSnapshot && <FloatingForm title="Registrar conteo físico" busy={busy} error={error} onClose={() => { reference.current = undefined; setRecording(false) }}>
+        <form className="count-form" onSubmit={record}>
+          <p>Saldo al iniciar el conteo <strong>{countSnapshot.stock}</strong></p>
+          <div className="form-grid">
+            <label>Unidades contadas<input type="number" min="0" max="2147483647" step="1" required value={counted}
+              onChange={(event) => setCounted(event.target.value)} disabled={busy} /></label>
+            <label>Motivo<input maxLength={240} value={reason} required
+              onChange={(event) => setReason(event.target.value)} disabled={busy} /></label>
+          </div>
+          <div className="document-actions">
+            <button className="primary" disabled={busy}>Guardar conteo</button>
+            <button type="button" disabled={busy} onClick={() => { reference.current = undefined; setRecording(false) }}>Cancelar</button>
+          </div>
+        </form>
+      </FloatingForm>}
       {review && <div className="count-form">
         <p><strong>Revisar conteo #{review.id}</strong></p>
         <p>Saldo registrado {review.expected_stock} · Unidades contadas {review.counted_stock}</p>

@@ -1,3 +1,4 @@
+import { FloatingFilters, FloatingForm } from './FloatingForm'
 import { useEffect, useState, type FormEvent } from 'react'
 import { api, ApiError, message } from './api'
 import { methods } from './payments'
@@ -34,11 +35,11 @@ export function Payables({ csrf, canCreate, canPay, canCredit }: {
   const [detail, setDetail] = useState<Detail>()
   const [showCreate, setShowCreate] = useState(false)
   const [orders, setOrders] = useState<Order[]>([])
+  const [showPayment, setShowPayment] = useState(false)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
   const [attempt, setAttempt] = useState<PaymentFields>()
-  const [paymentFormVersion, setPaymentFormVersion] = useState(0)
   const [showCredit, setShowCredit] = useState(false)
 
   useEffect(() => {
@@ -102,7 +103,7 @@ export function Payables({ csrf, canCreate, canPay, canCredit }: {
         throw failure
       }
       setAttempt(undefined)
-      setPaymentFormVersion((version) => version + 1)
+      setShowPayment(false)
       setNotice('Abono registrado.')
       refreshList()
       await openDetail(detail.id)
@@ -127,27 +128,28 @@ export function Payables({ csrf, canCreate, canPay, canCredit }: {
   return <>
     {error && <p className="alert" role="alert">{error}</p>}
     {notice && <p className="notice" role="status">{notice}</p>}
-    {showCreate && <section className="panel">
-      <h2>Registrar cuenta por pagar</h2>
-      <form className="finance-filters" onSubmit={(event) => {
-        event.preventDefault(); void findOrders(String(new FormData(event.currentTarget).get('q') ?? ''))
-      }}>
-        <label>Buscar orden con factura<input name="q" type="search" maxLength={140} placeholder="Proveedor, factura u orden" /></label>
-        <button disabled={busy}>Buscar órdenes</button>
-      </form>
-      <form className="finance-filters" onSubmit={create}>
-        <label>Orden<select name="order" required defaultValue="">
-          <option value="" disabled>Selecciona una orden</option>
-          {orders.map((order) => <option key={order.id} value={order.id}>
-            #{order.id} · {order.supplier_name} · {order.supplier_invoice_number}
-          </option>)}
-        </select></label>
-        <label>Importe de factura (RD$)<input name="amount" type="number" min="0.01" step="0.01" required /></label>
-        <label>Vencimiento<input name="due_on" type="date" required /></label>
-        <button className="primary" disabled={busy || !orders.length}>Guardar cuenta</button>
-        <button type="button" disabled={busy} onClick={() => setShowCreate(false)}>Cancelar</button>
-      </form>
-    </section>}
+    {showCreate && <FloatingForm title="Registrar cuenta por pagar" busy={busy} error={error} onClose={() => setShowCreate(false)}>
+      <section className="panel">
+        <FloatingFilters><form className="finance-filters" onSubmit={(event) => {
+          event.preventDefault(); void findOrders(String(new FormData(event.currentTarget).get('q') ?? ''))
+        }}>
+          <label>Buscar orden con factura<input name="q" type="search" maxLength={140} defaultValue={query.q} placeholder="Proveedor, factura u orden" /></label>
+          <button disabled={busy}>Buscar órdenes</button>
+        </form></FloatingFilters>
+        <form className="finance-filters" onSubmit={create}>
+          <label>Orden<select name="order" required defaultValue="">
+            <option value="" disabled>Selecciona una orden</option>
+            {orders.map((order) => <option key={order.id} value={order.id}>
+              #{order.id} · {order.supplier_name} · {order.supplier_invoice_number}
+            </option>)}
+          </select></label>
+          <label>Importe de factura (RD$)<input name="amount" type="number" min="0.01" step="0.01" required /></label>
+          <label>Vencimiento<input name="due_on" type="date" required /></label>
+          <button className="primary" disabled={busy || !orders.length}>Guardar cuenta</button>
+          <button type="button" disabled={busy} onClick={() => setShowCreate(false)}>Cancelar</button>
+        </form>
+      </section>
+    </FloatingForm>}
     {detail && <section className="panel">
       <header className="section-actions">
         <div><h2>{detail.supplier_name}</h2><p>Factura {detail.invoice} · Orden #{detail.order_id} · {statuses[detail.status]}</p></div>
@@ -162,29 +164,35 @@ export function Payables({ csrf, canCreate, canPay, canCredit }: {
       </dl>
       {canCredit && detail.creditable_returns.length > 0 && !showCredit && <button type="button"
         disabled={busy || Boolean(attempt)} onClick={() => setShowCredit(true)}>Aplicar nota de crédito</button>}
-      {showCredit && <form className="finance-filters" onSubmit={applyCredit}>
-        <label>Devolución<select name="return_id" defaultValue="" required>
-          <option value="" disabled>Selecciona una devolución</option>
-          {detail.creditable_returns.map((row) => <option key={row.id} value={row.id}>
-            #{row.id} · {localDay.format(new Date(row.created_at))} · {row.reason}
-          </option>)}
-        </select></label>
-        <label>Número de nota de crédito<input name="reference" maxLength={80} required /></label>
-        <label>Importe (RD$)<input name="amount" type="number" min="0.01" max={detail.balance} step="0.01" required /></label>
-        <button className="primary" disabled={busy}>Aplicar al saldo</button>
-        <button type="button" disabled={busy} onClick={() => setShowCredit(false)}>Cancelar</button>
-      </form>}
-      {canPay && !showCredit && detail.status !== 'settled' && <form className="finance-filters" key={`${detail.id}:${paymentFormVersion}`} onSubmit={pay}>
-        <label>Fecha del abono<input name="paid_on" type="date" required max={results?.today}
-          defaultValue={attempt?.paid_on ?? results?.today} disabled={Boolean(attempt)} /></label>
-        <label>Importe pagado (RD$)<input name="amount" type="number" min="0.01" max={detail.balance} step="0.01"
-          required defaultValue={attempt?.amount} disabled={Boolean(attempt)} /></label>
-        <label>Método<select name="method" defaultValue={attempt?.method ?? 'transfer'} disabled={Boolean(attempt)}>
-          {Object.entries(methods).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
-        </select></label>
-        <label>Referencia del pago<input name="reference" maxLength={80} defaultValue={attempt?.reference} disabled={Boolean(attempt)} /></label>
-        <button type="submit" className="primary" disabled={busy}>{attempt ? 'Reintentar el mismo abono' : 'Registrar abono'}</button>
-      </form>}
+      {showCredit && <FloatingForm title="Aplicar crédito de proveedor" busy={busy} error={error} onClose={() => setShowCredit(false)}>
+        <form className="finance-filters" onSubmit={applyCredit}>
+          <label>Devolución<select name="return_id" defaultValue="" required>
+            <option value="" disabled>Selecciona una devolución</option>
+            {detail.creditable_returns.map((row) => <option key={row.id} value={row.id}>
+              #{row.id} · {localDay.format(new Date(row.created_at))} · {row.reason}
+            </option>)}
+          </select></label>
+          <label>Número de nota de crédito<input name="reference" maxLength={80} required /></label>
+          <label>Importe (RD$)<input name="amount" type="number" min="0.01" max={detail.balance} step="0.01" required /></label>
+          <button className="primary" disabled={busy}>Aplicar al saldo</button>
+          <button type="button" disabled={busy} onClick={() => setShowCredit(false)}>Cancelar</button>
+        </form>
+      </FloatingForm>}
+      {canPay && !showCredit && detail.status !== 'settled' && !showPayment && <button type="button" className="primary" aria-haspopup="dialog" disabled={busy}
+        onClick={() => setShowPayment(true)}>Registrar abono</button>}
+      {canPay && !showCredit && detail.status !== 'settled' && showPayment && <FloatingForm title="Registrar abono" busy={busy || Boolean(attempt)} error={error} onClose={() => setShowPayment(false)}>
+        <form className="finance-filters" key={detail.id} onSubmit={pay}>
+          <label>Fecha del abono<input name="paid_on" type="date" required max={results?.today}
+            defaultValue={attempt?.paid_on ?? results?.today} disabled={Boolean(attempt)} /></label>
+          <label>Importe pagado (RD$)<input name="amount" type="number" min="0.01" max={detail.balance} step="0.01"
+            required defaultValue={attempt?.amount} disabled={Boolean(attempt)} /></label>
+          <label>Método<select name="method" defaultValue={attempt?.method ?? 'transfer'} disabled={Boolean(attempt)}>
+            {Object.entries(methods).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+          </select></label>
+          <label>Referencia del pago<input name="reference" maxLength={80} defaultValue={attempt?.reference} disabled={Boolean(attempt)} /></label>
+          <button type="submit" className="primary" disabled={busy}>{attempt ? 'Reintentar el mismo abono' : 'Registrar abono'}</button>
+        </form>
+      </FloatingForm>}
       {detail.payments.length ? <div className="table-wrap"><table>
         <caption>Historial de abonos</caption>
         <thead><tr><th>Fecha</th><th>Método</th><th>Referencia</th><th>Usuario</th><th className="number">Importe</th></tr></thead>
@@ -213,7 +221,7 @@ export function Payables({ csrf, canCreate, canPay, canCredit }: {
         setError(''); setQuery({ q: String(form.get('q')), status: String(form.get('status')), page: 1 })
       }}>
         <label>Proveedor, factura u orden<input name="q" type="search" maxLength={140} /></label>
-        <label>Estado o antigüedad<select name="status"><option value="all">Todas</option>
+        <label>Estado o antigüedad<select name="status" defaultValue={query.status}><option value="all">Todas</option>
           {Object.entries(statuses).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
           <AgingOptions />
         </select></label>

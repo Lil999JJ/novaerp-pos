@@ -1,3 +1,4 @@
+import { FloatingForm } from './FloatingForm'
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { api, ApiError, message } from './api'
 import { ContactInputs, CustomerPicker, type ContactFields, type Customer } from './Commerce'
@@ -265,75 +266,78 @@ export function PurchasesPage({ csrf, products, canCreate, canReceive, canReturn
       {error && <p className="alert" role="alert">{error}</p>}
       {notice && <p className="notice" role="status">{notice}</p>}
       {showDraft && <InvoiceDraftPanel csrf={csrf} onUse={useDraft} onClose={() => setShowDraft(false)} />}
-      {registeringSupplier && <form className="panel" onSubmit={registerInvoiceSupplier}>
-        <h2>Registrar proveedor de la factura</h2>
-        <p>Confirma los datos del proveedor antes de guardar.</p>
-        <ContactInputs initial={supplierDraft} />
-        <div className="document-actions">
-          <button className="primary" disabled={busy}>Guardar y seleccionar proveedor</button>
-          <button type="button" disabled={busy} onClick={() => setRegisteringSupplier(false)}>Cancelar registro</button>
-        </div>
-      </form>}
-      {productDraft && <form className="panel" onSubmit={registerInvoiceProduct}>
-        <h2>Registrar producto de la factura</h2>
-        <p>El inventario aumenta cuando recibas la mercancía.</p>
-        <div className="finance-filters">
-          <label>Nombre<input ref={productName} name="name" maxLength={140} defaultValue={productDraft.description.slice(0, 140)} required /></label>
-          <label>SKU<input name="sku" maxLength={48} defaultValue={productDraft.code} required /></label>
-          <label>Código de barras<input name="barcode" maxLength={48} /></label>
-          <label>Precio de venta (RD$)<input name="price" type="number" min="0.01" step="0.01" required /></label>
-          <label>ITBIS (%)<input name="tax_rate" type="number" min="0" max="100" step="0.01" required /></label>
-          <button className="primary" disabled={busy}>Guardar y seleccionar</button>
-          <button type="button" disabled={busy} onClick={() => setProductRow(undefined)}>Cancelar registro</button>
-        </div>
-      </form>}
-      {form && <form className="panel" onSubmit={createOrder}>
-        <h2>Nueva orden de compra</h2>
-        <fieldset disabled={productRow !== undefined || registeringSupplier || busy}>
-        <div className="purchase-supplier"><CustomerPicker directory="suppliers" customer={supplier} onSelect={setSupplier} /></div>
-        {canAddSupplier && supplierDraft && !supplier && <div className="purchase-supplier">
-          <button type="button" onClick={() => setRegisteringSupplier(true)}>Preparar proveedor de la factura</button>
-        </div>}
-        <div className="purchase-supplier">
-          <label>Número de factura del proveedor (opcional)<input name="invoice" maxLength={80} defaultValue={draftInvoiceNumber} /></label>
-        </div>
-        {rows.map((row) => {
-          const suggested = draftLines[row]
-          const matches = suggested?.catalog_matches ?? []
-          const newMatch = suggested?.code && createdProducts.find((value) => value.sku === suggested.code || value.barcode === suggested.code)
-          const similar = suggested?.description && !matches.length && !newMatch
-            ? catalog.find((value) => value.name.toLocaleLowerCase('es-DO') === suggested.description.toLocaleLowerCase('es-DO'))
-            : undefined
-          return <div className="purchase-line-form" key={row}>
-          <label>Producto{suggested?.description && <small>En factura {suggested.description}</small>}
-            {matches.length > 1 && <small>El código coincide con varios productos. Verifica cuál corresponde.</small>}
-            {matches.length === 1 && !matches[0].active && <small>El código pertenece a un producto inactivo.</small>}
-            {newMatch && <small>Ya se registró {newMatch.name} con ese código.</small>}
-            {similar && <small>Revisa el producto del catálogo {similar.name} · {similar.sku}.</small>}
-            <select name={'product-' + row} value={selectedProducts[row] ?? ''}
-              onChange={(event) => setSelectedProducts({ ...selectedProducts, [row]: event.target.value })} required>
-            <option value="" disabled>Selecciona un producto</option>
-            {catalog.map((value) => <option key={value.id} value={value.id}>{value.name} · {value.sku}</option>)}
-          </select></label>
-          <label>Cantidad<input type="number" name={'quantity-' + row} min="1" max="10000"
-            defaultValue={suggested ? suggested.quantity ?? '' : 1} required /></label>
-          <label>Costo unitario<input type="number" name={'cost-' + row} min="0.01" step="0.01" defaultValue={suggested?.unit_cost} required /></label>
+      {registeringSupplier && <FloatingForm title="Registrar proveedor de la factura" busy={busy} error={error} onClose={() => setRegisteringSupplier(false)}>
+        <form className="panel" onSubmit={registerInvoiceSupplier}>
+          <p>Confirma los datos del proveedor antes de guardar.</p>
+          <ContactInputs initial={supplierDraft} />
           <div className="document-actions">
-            {canAddProduct && suggested && !matches.length && !newMatch && !selectedProducts[row] &&
-              <button type="button" onClick={() => setProductRow(row)}>Preparar producto nuevo</button>}
-            {rows.length > 1 && <button type="button" disabled={busy} onClick={() => setRows((old) => old.filter((id) => id !== row))}>Quitar línea</button>}
+            <button className="primary" disabled={busy}>Guardar y seleccionar proveedor</button>
+            <button type="button" disabled={busy} onClick={() => setRegisteringSupplier(false)}>Cancelar registro</button>
           </div>
-        </div>})}
-        <div className="document-actions">
-          <button type="button" disabled={busy || rows.length >= 100} onClick={() => {
-            const row = nextRow.current++
-            setRows((previous) => [...previous, row])
-          }}>Agregar producto</button>
-          <button className="primary" disabled={busy || !supplier || !catalog.length}>Guardar orden</button>
-          <button type="button" disabled={busy} onClick={() => setForm(false)}>Cancelar</button>
-        </div>
-        </fieldset>
-      </form>}
+        </form>
+      </FloatingForm>}
+      {productDraft && <FloatingForm title="Registrar producto de la factura" busy={busy} error={error} onClose={() => setProductRow(undefined)}>
+        <form className="panel" onSubmit={registerInvoiceProduct}>
+          <p>El inventario aumenta cuando recibas la mercancía.</p>
+          <div className="finance-filters">
+            <label>Nombre<input ref={productName} name="name" maxLength={140} defaultValue={productDraft.description.slice(0, 140)} required /></label>
+            <label>SKU<input name="sku" maxLength={48} defaultValue={productDraft.code} required /></label>
+            <label>Código de barras<input name="barcode" maxLength={48} /></label>
+            <label>Precio de venta (RD$)<input name="price" type="number" min="0.01" step="0.01" required /></label>
+            <label>ITBIS (%)<input name="tax_rate" type="number" min="0" max="100" step="0.01" required /></label>
+            <button className="primary" disabled={busy}>Guardar y seleccionar</button>
+            <button type="button" disabled={busy} onClick={() => setProductRow(undefined)}>Cancelar registro</button>
+          </div>
+        </form>
+      </FloatingForm>}
+      {form && <FloatingForm title="Nueva orden de compra" busy={busy} error={error} onClose={() => setForm(false)}>
+        <form className="panel" onSubmit={createOrder}>
+          <fieldset disabled={productRow !== undefined || registeringSupplier || busy}>
+          <div className="purchase-supplier"><CustomerPicker directory="suppliers" customer={supplier} onSelect={setSupplier} /></div>
+          {canAddSupplier && supplierDraft && !supplier && <div className="purchase-supplier">
+            <button type="button" onClick={() => setRegisteringSupplier(true)}>Preparar proveedor de la factura</button>
+          </div>}
+          <div className="purchase-supplier">
+            <label>Número de factura del proveedor (opcional)<input name="invoice" maxLength={80} defaultValue={draftInvoiceNumber} /></label>
+          </div>
+          {rows.map((row) => {
+            const suggested = draftLines[row]
+            const matches = suggested?.catalog_matches ?? []
+            const newMatch = suggested?.code && createdProducts.find((value) => value.sku === suggested.code || value.barcode === suggested.code)
+            const similar = suggested?.description && !matches.length && !newMatch
+              ? catalog.find((value) => value.name.toLocaleLowerCase('es-DO') === suggested.description.toLocaleLowerCase('es-DO'))
+              : undefined
+            return <div className="purchase-line-form" key={row}>
+            <label>Producto{suggested?.description && <small>En factura {suggested.description}</small>}
+              {matches.length > 1 && <small>El código coincide con varios productos. Verifica cuál corresponde.</small>}
+              {matches.length === 1 && !matches[0].active && <small>El código pertenece a un producto inactivo.</small>}
+              {newMatch && <small>Ya se registró {newMatch.name} con ese código.</small>}
+              {similar && <small>Revisa el producto del catálogo {similar.name} · {similar.sku}.</small>}
+              <select name={'product-' + row} value={selectedProducts[row] ?? ''}
+                onChange={(event) => setSelectedProducts({ ...selectedProducts, [row]: event.target.value })} required>
+              <option value="" disabled>Selecciona un producto</option>
+              {catalog.map((value) => <option key={value.id} value={value.id}>{value.name} · {value.sku}</option>)}
+            </select></label>
+            <label>Cantidad<input type="number" name={'quantity-' + row} min="1" max="10000"
+              defaultValue={suggested ? suggested.quantity ?? '' : 1} required /></label>
+            <label>Costo unitario<input type="number" name={'cost-' + row} min="0.01" step="0.01" defaultValue={suggested?.unit_cost} required /></label>
+            <div className="document-actions">
+              {canAddProduct && suggested && !matches.length && !newMatch && !selectedProducts[row] &&
+                <button type="button" onClick={() => setProductRow(row)}>Preparar producto nuevo</button>}
+              {rows.length > 1 && <button type="button" disabled={busy} onClick={() => setRows((old) => old.filter((id) => id !== row))}>Quitar línea</button>}
+            </div>
+          </div>})}
+          <div className="document-actions">
+            <button type="button" disabled={busy || rows.length >= 100} onClick={() => {
+              const row = nextRow.current++
+              setRows((previous) => [...previous, row])
+            }}>Agregar producto</button>
+            <button className="primary" disabled={busy || !supplier || !catalog.length}>Guardar orden</button>
+            <button type="button" disabled={busy} onClick={() => setForm(false)}>Cancelar</button>
+          </div>
+          </fieldset>
+        </form>
+      </FloatingForm>}
       <section className="panel">
         <div className="section-actions">
           <h2>Órdenes recientes</h2>
@@ -372,28 +376,40 @@ export function PurchasesPage({ csrf, products, canCreate, canReceive, canReturn
               <button type="button" disabled={busy} onClick={() => setReturning(true)}>Devolver al proveedor</button>}
           </div>
         </div>
-        {showInvoiceForm && <form className="finance-filters" onSubmit={attachInvoice}>
-          <label>Número de factura del proveedor<input name="invoice" maxLength={80} required /></label>
-          <button className="primary" disabled={busy}>Guardar factura</button>
-          <button type="button" disabled={busy} onClick={() => setShowInvoiceForm(false)}>Cancelar</button>
-        </form>}
-        <form onSubmit={receive} key={order.id + ':' + order.lines.map((line) => line.received).join(':')}>
+        {showInvoiceForm && <FloatingForm title="Adjuntar factura del proveedor" busy={busy} error={error} onClose={() => setShowInvoiceForm(false)}>
+          <form className="finance-filters" onSubmit={attachInvoice}>
+            <label>Número de factura del proveedor<input name="invoice" maxLength={80} required /></label>
+            <button className="primary" disabled={busy}>Guardar factura</button>
+            <button type="button" disabled={busy} onClick={() => setShowInvoiceForm(false)}>Cancelar</button>
+          </form>
+        </FloatingForm>}
           <div className="table-wrap"><table>
             <thead><tr><th>Producto</th><th className="number">Pedido</th><th className="number">Recibido</th>
-              <th className="number">Devuelto</th><th className="number">Pendiente</th><th className="number">Costo unitario</th>
-              {receiving && <th>Recibir ahora</th>}</tr></thead>
+              <th className="number">Devuelto</th><th className="number">Pendiente</th><th className="number">Costo unitario</th></tr></thead>
             <tbody>{order.lines.map((line) => {
               const pending = line.quantity - line.received
               return <tr key={line.product_id}>
                 <td>{line.name}</td><td className="number">{line.quantity}</td><td className="number">{line.received}</td>
                 <td className="number">{line.returned}</td>
                 <td className="number">{pending}</td><td className="number">{formatMoney(line.unit_cost)}</td>
-                {receiving && <td>{pending > 0 && <input className="receive-quantity" name={'receive-' + line.product_id}
-                  aria-label={'Unidades recibidas de ' + line.name} type="number" min="0" max={pending} defaultValue="0" disabled={busy || Boolean(uncertainReceipt)} />}</td>}
               </tr>
             })}</tbody>
           </table></div>
-          {receiving && <div className="receive-actions">
+        {receiving && <FloatingForm title="Recibir mercancía" busy={busy || Boolean(uncertainReceipt)} error={error} onClose={() => setReceiving(false)}>
+          <form onSubmit={receive} key={order.id + ':' + order.lines.map((line) => line.received).join(':')}>
+          <div className="table-wrap"><table>
+            <thead><tr><th>Producto</th><th className="number">Pendiente</th><th>Recibir ahora</th></tr></thead>
+            <tbody>{order.lines.filter((line) => line.quantity > line.received).map((line) => {
+              const pending = line.quantity - line.received
+              return <tr key={line.product_id}>
+                <td>{line.name}</td><td className="number">{pending}</td>
+                <td><input className="receive-quantity" name={'receive-' + line.product_id}
+                  aria-label={'Unidades recibidas de ' + line.name} type="number" min="0" max={pending}
+                  defaultValue="0" disabled={busy || Boolean(uncertainReceipt)} /></td>
+              </tr>
+            })}</tbody>
+          </table></div>
+          <div className="receive-actions">
             <label>Referencia de entrega (opcional)<input name="delivery_note" maxLength={80} disabled={busy || Boolean(uncertainReceipt)} /></label>
             <div className="document-actions">
               <button className="primary" disabled={busy}>{uncertainReceipt ? 'Reintentar la misma recepción' : 'Registrar recepción'}</button>
@@ -402,24 +418,26 @@ export function PurchasesPage({ csrf, products, canCreate, canReceive, canReturn
                 else setReceiving(false)
               }}>{uncertainReceipt ? 'Consultar estado de la orden' : 'Cancelar'}</button>
             </div>
-          </div>}
-        </form>
-        {returning && <form className="receipt-history" onSubmit={returnToSupplier}>
-          <h3>Devolver mercancía</h3>
-          <div className="finance-filters">
-            {order.lines.filter((line) => line.returnable > 0).map((line) => <label key={line.product_id}>
-              {line.name} (hasta {line.returnable})
-              <input className="receive-quantity" aria-label={'Unidades a devolver de ' + line.name} name={'return-' + line.product_id}
-                type="number" min="0" max={line.returnable} defaultValue="0" disabled={busy || Boolean(uncertainReturn)} />
-            </label>)}
-            <label>Motivo<input name="reason" maxLength={240} required disabled={busy || Boolean(uncertainReturn)} /></label>
-            <button className="primary" disabled={busy}>{uncertainReturn ? 'Reintentar la misma devolución' : 'Registrar devolución'}</button>
-            <button type="button" disabled={busy} onClick={() => {
-              if (uncertainReturn) showOrder(order.id)
-              else setReturning(false)
-            }}>{uncertainReturn ? 'Consultar estado de la orden' : 'Cancelar'}</button>
           </div>
-        </form>}
+          </form>
+        </FloatingForm>}
+        {returning && <FloatingForm title="Devolver mercancía" busy={busy || Boolean(uncertainReturn)} error={error} onClose={() => setReturning(false)}>
+          <form className="receipt-history" onSubmit={returnToSupplier}>
+            <div className="finance-filters">
+              {order.lines.filter((line) => line.returnable > 0).map((line) => <label key={line.product_id}>
+                {line.name} (hasta {line.returnable})
+                <input className="receive-quantity" aria-label={'Unidades a devolver de ' + line.name} name={'return-' + line.product_id}
+                  type="number" min="0" max={line.returnable} defaultValue="0" disabled={busy || Boolean(uncertainReturn)} />
+              </label>)}
+              <label>Motivo<input name="reason" maxLength={240} required disabled={busy || Boolean(uncertainReturn)} /></label>
+              <button className="primary" disabled={busy}>{uncertainReturn ? 'Reintentar la misma devolución' : 'Registrar devolución'}</button>
+              <button type="button" disabled={busy} onClick={() => {
+                if (uncertainReturn) showOrder(order.id)
+                else setReturning(false)
+              }}>{uncertainReturn ? 'Consultar estado de la orden' : 'Cancelar'}</button>
+            </div>
+          </form>
+        </FloatingForm>}
         {order.receipts.length > 0 && <div className="receipt-history">
           <h3>Recepciones recientes</h3>
           <ul>{order.receipts.map((receipt) => (

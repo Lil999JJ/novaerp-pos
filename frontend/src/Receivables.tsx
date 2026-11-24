@@ -1,3 +1,4 @@
+import { FloatingFilters, FloatingForm } from './FloatingForm'
 import { useEffect, useState, type FormEvent } from 'react'
 import { api, ApiError, message } from './api'
 import { methods } from './payments'
@@ -26,11 +27,11 @@ export function Receivables({ csrf, canCollect, canCollectCash, onCollected }: {
   const [query, setQuery] = useState({ q: '', status: 'all', page: 1 })
   const [results, setResults] = useState<Results>()
   const [detail, setDetail] = useState<Detail>()
+  const [showCollection, setShowCollection] = useState(false)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
   const [attempt, setAttempt] = useState<Collection>()
-  const [formVersion, setFormVersion] = useState(0)
 
   useEffect(() => {
     let active = true
@@ -64,7 +65,7 @@ export function Receivables({ csrf, canCollect, canCollectCash, onCollected }: {
         throw failure
       }
       setAttempt(undefined)
-      setFormVersion((version) => version + 1)
+      setShowCollection(false)
       setNotice('Cobro registrado.')
       setQuery({ ...query })
       await Promise.all([openDetail(detail.id), onCollected()])
@@ -86,18 +87,22 @@ export function Receivables({ csrf, canCollect, canCollectCash, onCollected }: {
         <div><dt>Abonos reembolsados</dt><dd>{amount(detail.refunded)}</dd></div>
         <div><dt>Saldo por cobrar</dt><dd>{amount(detail.balance)}</dd></div>
       </dl>
-      {canCollect && detail.status !== 'settled' && <form className="finance-filters" key={`${detail.id}:${formVersion}`} onSubmit={collect}>
-        <label>Fecha del cobro<input name="paid_on" type="date" max={results?.today} required
-          defaultValue={attempt?.paid_on ?? results?.today} disabled={Boolean(attempt)} /></label>
-        <label>Importe cobrado (RD$)<input name="amount" type="number" min="0.01" max={detail.balance} step="0.01" required
-          defaultValue={attempt?.amount} disabled={Boolean(attempt)} /></label>
-        <label>Método<select name="method" defaultValue={attempt?.method ?? 'transfer'} disabled={Boolean(attempt)}>
-          {Object.entries(methods).map(([value, label]) => (value !== 'cash' || canCollectCash || attempt?.method === 'cash') &&
-            <option key={value} value={value}>{label}</option>)}
-        </select></label>
-        <label>Referencia del cobro<input name="reference" maxLength={80} defaultValue={attempt?.reference} disabled={Boolean(attempt)} /></label>
-        <button className="primary" disabled={busy}>{attempt ? 'Reintentar el mismo cobro' : 'Registrar cobro'}</button>
-      </form>}
+      {canCollect && detail.status !== 'settled' && !showCollection && <button type="button" className="primary" aria-haspopup="dialog" disabled={busy}
+        onClick={() => setShowCollection(true)}>Registrar cobro</button>}
+      {canCollect && detail.status !== 'settled' && showCollection && <FloatingForm title="Registrar cobro" busy={busy || Boolean(attempt)} error={error} onClose={() => setShowCollection(false)}>
+        <form className="finance-filters" key={detail.id} onSubmit={collect}>
+          <label>Fecha del cobro<input name="paid_on" type="date" max={results?.today} required
+            defaultValue={attempt?.paid_on ?? results?.today} disabled={Boolean(attempt)} /></label>
+          <label>Importe cobrado (RD$)<input name="amount" type="number" min="0.01" max={detail.balance} step="0.01" required
+            defaultValue={attempt?.amount} disabled={Boolean(attempt)} /></label>
+          <label>Método<select name="method" defaultValue={attempt?.method ?? 'transfer'} disabled={Boolean(attempt)}>
+            {Object.entries(methods).map(([value, label]) => (value !== 'cash' || canCollectCash || attempt?.method === 'cash') &&
+              <option key={value} value={value}>{label}</option>)}
+          </select></label>
+          <label>Referencia del cobro<input name="reference" maxLength={80} defaultValue={attempt?.reference} disabled={Boolean(attempt)} /></label>
+          <button className="primary" disabled={busy}>{attempt ? 'Reintentar el mismo cobro' : 'Registrar cobro'}</button>
+        </form>
+      </FloatingForm>}
       {detail.payments.length ? <div className="table-wrap"><table>
         <caption>Historial de cobros</caption>
         <thead><tr><th>Fecha</th><th>Método</th><th>Referencia</th><th>Usuario</th>
@@ -111,18 +116,20 @@ export function Receivables({ csrf, canCollect, canCollectCash, onCollected }: {
     </section>}
     <section className="panel">
       <h2>Ventas a crédito</h2>
-      <form className="finance-filters" onSubmit={(event) => {
-        event.preventDefault()
-        const form = new FormData(event.currentTarget)
-        setError(''); setQuery({ q: String(form.get('q')), status: String(form.get('status')), page: 1 })
-      }}>
-        <label>Cliente o número de venta<input name="q" type="search" maxLength={140} /></label>
-        <label>Estado o antigüedad<select name="status"><option value="all">Todas</option>
-          {Object.entries(statuses).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
-          <AgingOptions />
-        </select></label>
-        <button type="submit" disabled={busy}>Consultar</button>
-      </form>
+      <FloatingFilters>
+        <form className="finance-filters" onSubmit={(event) => {
+          event.preventDefault()
+          const form = new FormData(event.currentTarget)
+          setError(''); setQuery({ q: String(form.get('q')), status: String(form.get('status')), page: 1 })
+        }}>
+          <label>Cliente o número de venta<input name="q" type="search" maxLength={140} defaultValue={query.q} /></label>
+          <label>Estado o antigüedad<select name="status" defaultValue={query.status}><option value="all">Todas</option>
+            {Object.entries(statuses).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+            <AgingOptions />
+          </select></label>
+          <button type="submit" disabled={busy}>Consultar</button>
+        </form>
+      </FloatingFilters>
       {results && <AgingReport aging={results.aging} today={results.today} />}
       {!results ? !error && <p className="empty" role="status">Cargando cuentas…</p>
         : results.accounts.length ? <div className="table-wrap"><table>

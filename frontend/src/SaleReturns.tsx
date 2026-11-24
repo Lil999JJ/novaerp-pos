@@ -1,3 +1,4 @@
+import { FloatingForm } from './FloatingForm'
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { api, ApiError, message } from './api'
 
@@ -50,6 +51,7 @@ export function SaleReturns({ saleId, canReturn, hasShift, csrf, onSaved }: {
   const [lines, setLines] = useState<Record<number, SelectedLine>>({})
   const [allocations, setAllocations] = useState<Record<number, Allocation>>({})
   const [reason, setReason] = useState('')
+  const [showReturnForm, setShowReturnForm] = useState(false)
   const [busy, setBusy] = useState(false)
   const [notice, setNotice] = useState('')
   const [error, setError] = useState('')
@@ -117,6 +119,7 @@ export function SaleReturns({ saleId, canReturn, hasShift, csrf, onSaved }: {
       payment.id, { amount: payment.remaining, reference: allocations[payment.id]?.reference ?? '' },
     ])))
     setVoidPending(true)
+    setShowReturnForm(true)
     setError('')
     setNotice('')
   }
@@ -163,6 +166,7 @@ export function SaleReturns({ saleId, canReturn, hasShift, csrf, onSaved }: {
       setAllocations({})
       setVoidPending(false)
       setReason('')
+      setShowReturnForm(false)
       setNotice((payload.payments.some((payment) => payment.voided) ? 'Anulación' : 'Devolución') + ' #' + saved.id + ' registrada.')
       const [availability, refreshed] = await Promise.allSettled([api<Availability>(path), onSaved()])
       if (availability.status === 'fulfilled') {
@@ -195,56 +199,67 @@ export function SaleReturns({ saleId, canReturn, hasShift, csrf, onSaved }: {
                 : <button type="button" disabled={busy} onClick={prepareVoid}>Preparar anulación total</button>}
             </div>
           )}
-          {hasShift && (credit || eligible.length > 0 || voidPending) && <form onSubmit={submit}>
-            <fieldset disabled={busy || Boolean(retry)}>
-              <div className="table-wrap"><table>
-                <thead><tr><th>Producto</th><th className="number">Disponible para devolver</th>
-                  <th>Devolver ahora</th><th>Reponer stock</th></tr></thead>
-                <tbody>{data.items.filter((item) => item.quantity > item.returned).map((item) => {
-                  const line = lines[item.id]
-                  return <tr key={item.id}>
-                    <td>{item.name}</td><td className="number">{item.quantity - item.returned}</td>
-                    <td><input className="receive-quantity" type="number" min="0" step="1" max={item.quantity - item.returned}
-                      aria-label={'Unidades a devolver de ' + item.name} value={line?.quantity ?? 0}
+          {hasShift && (credit || eligible.length > 0 || voidPending) && !showReturnForm && <button type="button"
+            aria-haspopup="dialog" className="primary" disabled={busy} onClick={() => setShowReturnForm(true)}>
+            {voidPending ? 'Abrir anulación total' : 'Preparar devolución'}
+          </button>}
+          {hasShift && (credit || eligible.length > 0 || voidPending) && showReturnForm && <FloatingForm title={voidPending ? 'Anulación total' : 'Devolver productos'} busy={busy || Boolean(retry)} error={error}
+            onClose={() => setShowReturnForm(false)}>
+            <form onSubmit={submit}>
+              {voidPending && !retry && <button type="button" disabled={busy} onClick={() => {
+                setVoidPending(false); setLines({}); setAllocations({}); setError('')
+                if (!credit && eligible.length === 0) setShowReturnForm(false)
+              }}>Volver a devolución parcial</button>}
+              <fieldset disabled={busy || Boolean(retry)}>
+                <div className="table-wrap"><table>
+                  <thead><tr><th>Producto</th><th className="number">Disponible para devolver</th>
+                    <th>Devolver ahora</th><th>Reponer stock</th></tr></thead>
+                  <tbody>{data.items.filter((item) => item.quantity > item.returned).map((item) => {
+                    const line = lines[item.id]
+                    return <tr key={item.id}>
+                      <td>{item.name}</td><td className="number">{item.quantity - item.returned}</td>
+                      <td><input className="receive-quantity" type="number" min="0" step="1" max={item.quantity - item.returned}
+                        aria-label={'Unidades a devolver de ' + item.name} value={line?.quantity ?? 0}
+                        readOnly={voidPending}
+                        onChange={(event) => {
+                          const quantity = Number(event.target.value)
+                          if (Number.isSafeInteger(quantity) && quantity >= 0 && quantity <= item.quantity - item.returned) {
+                            updateLine(item.id, { quantity })
+                          }
+                        }} /></td>
+                      <td><input className="check-input" type="checkbox" aria-label={'Reponer ' + item.name}
+                        disabled={!line?.quantity} checked={line?.restock ?? false}
+                        onChange={(event) => updateLine(item.id, { restock: event.target.checked })} /></td>
+                    </tr>
+                  })}</tbody>
+                </table></div>
+                <label>Motivo<input required maxLength={240} value={reason} onChange={(event) => setReason(event.target.value)} /></label>
+                <p className="return-total">Total a devolver <strong>{money(total)}</strong></p>
+                {credit && <p>Reducción del saldo a crédito <strong>{money(creditReduction)}</strong></p>}
+                {credit && requiredRefund > 0 && <p>Reembolso de abonos requerido <strong>{money(requiredRefund)}</strong></p>}
+                {refundSources.length > 0 && <h3>{credit ? 'Abonos disponibles para reembolso' : 'Registrar reembolso'}</h3>}
+                {refundSources.map((payment) => {
+                  const value = allocations[payment.id]
+                  return <div className="refund-method" key={payment.id}>
+                    <p>{payment.label}
+                      <small>Disponible {money(cents(payment.remaining))}</small></p>
+                    <label>Importe<input type="number" min="0" step="0.01" max={payment.remaining}
+                      aria-label={`Importe de reembolso del ${credit ? 'abono' : 'pago'} ${payment.id}`}
                       readOnly={voidPending}
-                      onChange={(event) => {
-                        const quantity = Number(event.target.value)
-                        if (Number.isSafeInteger(quantity) && quantity >= 0 && quantity <= item.quantity - item.returned) {
-                          updateLine(item.id, { quantity })
-                        }
-                      }} /></td>
-                    <td><input className="check-input" type="checkbox" aria-label={'Reponer ' + item.name}
-                      disabled={!line?.quantity} checked={line?.restock ?? false}
-                      onChange={(event) => updateLine(item.id, { restock: event.target.checked })} /></td>
-                  </tr>
-                })}</tbody>
-              </table></div>
-              <label>Motivo<input required maxLength={240} value={reason} onChange={(event) => setReason(event.target.value)} /></label>
-              <p className="return-total">Total a devolver <strong>{money(total)}</strong></p>
-              {credit && <p>Reducción del saldo a crédito <strong>{money(creditReduction)}</strong></p>}
-              {credit && requiredRefund > 0 && <p>Reembolso de abonos requerido <strong>{money(requiredRefund)}</strong></p>}
-              {refundSources.length > 0 && <h3>{credit ? 'Abonos disponibles para reembolso' : 'Registrar reembolso'}</h3>}
-              {refundSources.map((payment) => {
-                const value = allocations[payment.id]
-                return <div className="refund-method" key={payment.id}>
-                  <p>{payment.label}
-                    <small>Disponible {money(cents(payment.remaining))}</small></p>
-                  <label>Importe<input type="number" min="0" step="0.01" max={payment.remaining}
-                    aria-label={`Importe de reembolso del ${credit ? 'abono' : 'pago'} ${payment.id}`}
-                    readOnly={voidPending}
-                    value={value?.amount ?? ''} onChange={(event) => updateAllocation(payment.id, { amount: event.target.value })} /></label>
-                  {payment.method !== 'cash' && <label>Referencia externa<input maxLength={80}
-                    required={cents(value?.amount ?? '') > 0} value={value?.reference ?? ''}
-                    onChange={(event) => updateAllocation(payment.id, { reference: event.target.value })} /></label>}
-                </div>
-              })}
-              {voidPending && <p>Saldo pendiente a anular <strong>{money(voidedTotal)}</strong></p>}
-              {(!credit || requiredRefund > 0) && <p>Reembolso a registrar <strong>{money(refundTotal)}</strong></p>}
-            </fieldset>
-            <button className="primary" disabled={busy || !hasShift || (!retry && (total <= 0 || refundTotal !== requiredRefund))}>
-              {retry ? 'Reintentar la misma operación' : voidPending ? 'Anular venta' : 'Registrar devolución'}
-            </button>
-          </form>}
+                      value={value?.amount ?? ''} onChange={(event) => updateAllocation(payment.id, { amount: event.target.value })} /></label>
+                    {payment.method !== 'cash' && <label>Referencia externa<input maxLength={80}
+                      required={cents(value?.amount ?? '') > 0} value={value?.reference ?? ''}
+                      onChange={(event) => updateAllocation(payment.id, { reference: event.target.value })} /></label>}
+                  </div>
+                })}
+                {voidPending && <p>Saldo pendiente a anular <strong>{money(voidedTotal)}</strong></p>}
+                {(!credit || requiredRefund > 0) && <p>Reembolso a registrar <strong>{money(refundTotal)}</strong></p>}
+              </fieldset>
+              <button className="primary" disabled={busy || !hasShift || (!retry && (total <= 0 || refundTotal !== requiredRefund))}>
+                {retry ? 'Reintentar la misma operación' : voidPending ? 'Anular venta' : 'Registrar devolución'}
+              </button>
+            </form>
+          </FloatingForm>}
         </>
       )}
       {data?.history.length ? <div className="table-wrap">

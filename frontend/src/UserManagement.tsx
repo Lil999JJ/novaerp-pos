@@ -1,3 +1,4 @@
+import { FloatingFilters, FloatingForm } from './FloatingForm'
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { api, message } from './api'
 
@@ -113,8 +114,8 @@ export function UserManagement({ csrf }: { csrf: string }) {
 
   return <>
     {notice && <p className="notice" role="status">{notice}</p>}
-    {recovery && <section className="panel product-form">
-      <h2 ref={editorHeading} tabIndex={-1}>Enlace de recuperación</h2>
+    {recovery && <FloatingForm title="Enlace de recuperación" headingRef={editorHeading} onClose={() => openEditor()}>
+      {notice && <p className="notice" role="status">{notice}</p>}
       <p>Vence a las {localTime.format(new Date(recovery.expiresAt))}, hora de Santo Domingo.</p>
       <label>Enlace<input value={recovery.url} readOnly onFocus={(event) => event.target.select()} /></label>
       <div className="document-actions">
@@ -124,9 +125,9 @@ export function UserManagement({ csrf }: { csrf: string }) {
         }}>Copiar enlace</button>}
         <button type="button" onClick={() => openEditor()}>Cerrar</button>
       </div>
-    </section>}
-    {access && <section className="panel product-form">
-      <h2 ref={editorHeading} tabIndex={-1}>{accessLabels[access.action][0]} de {access.account.username}</h2>
+    </FloatingForm>}
+    {access && <FloatingForm title={accessLabels[access.action][0] + ' de ' + access.account.username}
+      busy={saving} headingRef={editorHeading} onClose={() => openEditor()}>
       <p>{accessLabels[access.action][1]}</p>
       {formError && <p className="alert" role="alert">{formError}</p>}
       <div className="document-actions">
@@ -135,43 +136,46 @@ export function UserManagement({ csrf }: { csrf: string }) {
         </button>
         <button type="button" disabled={saving} onClick={() => openEditor()}>Cancelar</button>
       </div>
-    </section>}
-    {editor && <form key={editor === 'new' ? 'new' : editor.id} className="panel product-form" onSubmit={(event) => void save(event)}>
-      <h2 ref={editorHeading} tabIndex={-1}>{editor === 'new' ? 'Crear usuario operativo' : `Editar roles de ${editor.username}`}</h2>
-      {editor === 'new' && <div className="form-grid">
-        <label>Usuario<input name="username" maxLength={150} required autoComplete="off" /></label>
-        <label>Nombre<input name="first_name" maxLength={150} /></label>
-        <label>Apellido<input name="last_name" maxLength={150} /></label>
-        <label>Contraseña inicial<input name="password" type="password" minLength={8} maxLength={1024} required autoComplete="new-password" /></label>
-        <label>Confirmar contraseña<input name="confirm" type="password" maxLength={1024} required autoComplete="new-password" /></label>
-      </div>}
-      <fieldset disabled={saving}>
-        <legend>Roles de NovaERP</legend>
-        <div className="user-role-options">{directory?.roles.map((role) => <label key={role}>
-          <input className="check-input" type="checkbox" name="roles" value={role}
-            defaultChecked={editor !== 'new' && editor.roles.includes(role)} />{role}
-        </label>)}</div>
-      </fieldset>
-      {formError && <p className="alert" role="alert">{formError}</p>}
-      <div className="document-actions">
-        <button className="primary" disabled={saving}>{editor === 'new' ? 'Crear usuario' : 'Guardar roles'}</button>
-        <button type="button" disabled={saving} onClick={() => openEditor()}>Cancelar</button>
-      </div>
-    </form>}
+    </FloatingForm>}
+    {editor && <FloatingForm title={editor === 'new' ? 'Crear usuario operativo' : `Editar roles de ${editor.username}`} headingRef={editorHeading} busy={saving} onClose={() => openEditor()}>
+      <form key={editor === 'new' ? 'new' : editor.id} className="panel product-form" onSubmit={(event) => void save(event)}>
+        {editor === 'new' && <div className="form-grid">
+          <label>Usuario<input name="username" maxLength={150} required autoComplete="off" /></label>
+          <label>Nombre<input name="first_name" maxLength={150} /></label>
+          <label>Apellido<input name="last_name" maxLength={150} /></label>
+          <label>Contraseña inicial<input name="password" type="password" minLength={8} maxLength={1024} required autoComplete="new-password" /></label>
+          <label>Confirmar contraseña<input name="confirm" type="password" maxLength={1024} required autoComplete="new-password" /></label>
+        </div>}
+        <fieldset disabled={saving}>
+          <legend>Roles de NovaERP</legend>
+          <div className="user-role-options">{directory?.roles.map((role) => <label key={role}>
+            <input className="check-input" type="checkbox" name="roles" value={role}
+              defaultChecked={editor !== 'new' && editor.roles.includes(role)} />{role}
+          </label>)}</div>
+        </fieldset>
+        {formError && <p className="alert" role="alert">{formError}</p>}
+        <div className="document-actions">
+          <button className="primary" disabled={saving}>{editor === 'new' ? 'Crear usuario' : 'Guardar roles'}</button>
+          <button type="button" disabled={saving} onClick={() => openEditor()}>Cancelar</button>
+        </div>
+      </form>
+    </FloatingForm>}
     <section className="panel" aria-busy={loading}>
       <header className="section-actions">
         <h2>Usuarios operativos</h2>
         <button type="button" className="primary" disabled={saving || loading || !directory?.roles.length}
           onClick={() => openEditor('new')}>Nuevo usuario</button>
       </header>
-      <form className="finance-filters" onSubmit={(event) => {
-        event.preventDefault(); load({ q: search.trim(), page: 1 })
-      }}>
-        <label>Usuario o nombre<input type="search" maxLength={150} value={search}
-          onChange={(event) => setSearch(event.target.value)} /></label>
-        <button type="submit" disabled={saving}>Buscar</button>
-        <button type="button" disabled={saving} onClick={() => { setSearch(''); load({ q: '', page: 1 }) }}>Limpiar</button>
-      </form>
+      <FloatingFilters>
+        <form className="finance-filters" onSubmit={(event) => {
+          event.preventDefault(); load({ q: search.trim(), page: 1 })
+        }}>
+          <label>Usuario o nombre<input type="search" maxLength={150} value={search}
+            onChange={(event) => setSearch(event.target.value)} /></label>
+          <button type="submit" disabled={saving}>Buscar</button>
+          <button type="button" disabled={saving} onClick={() => { setSearch(''); load({ q: '', page: 1 }) }}>Limpiar</button>
+        </form>
+      </FloatingFilters>
       {loading ? <p className="empty" role="status">Cargando usuarios…</p>
         : listError ? <><p className="alert" role="alert">{listError}</p>
           <button type="button" onClick={() => load({ ...request })}>Reintentar</button></>

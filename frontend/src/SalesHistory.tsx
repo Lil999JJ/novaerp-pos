@@ -1,3 +1,4 @@
+import { FloatingFilters } from './FloatingForm'
 import { useEffect, useState, type FormEvent } from 'react'
 import { api, message } from './api'
 
@@ -49,16 +50,18 @@ export function SalesHistory({ busy, selectedId, onOpenReceipt }: {
       <header className="sales-history-header">
         <h2 id="sales-history-title">Historial de ventas</h2>
       </header>
-      <form className="sales-filters" onSubmit={search}>
-        <label>Ticket o cliente<input type="search" placeholder="Número o nombre" value={filters.q} maxLength={140}
-          onChange={(event) => setFilters({ ...filters, q: event.target.value })} /></label>
-        <label>Desde<input type="date" value={filters.start} max={filters.end || undefined}
-          onChange={(event) => setFilters({ ...filters, start: event.target.value })} /></label>
-        <label>Hasta<input type="date" value={filters.end} min={filters.start || undefined}
-          onChange={(event) => setFilters({ ...filters, end: event.target.value })} /></label>
-        <button className="primary">Buscar</button>
-        <button type="button" onClick={() => { setFilters(emptyFilters); load(emptyFilters) }}>Limpiar</button>
-      </form>
+      <FloatingFilters>
+        <form className="sales-filters" onSubmit={search}>
+          <label>Ticket o cliente<input type="search" placeholder="Número o nombre" value={filters.q} maxLength={140}
+            onChange={(event) => setFilters({ ...filters, q: event.target.value })} /></label>
+          <label>Desde<input type="date" value={filters.start} max={filters.end || undefined}
+            onChange={(event) => setFilters({ ...filters, start: event.target.value })} /></label>
+          <label>Hasta<input type="date" value={filters.end} min={filters.start || undefined}
+            onChange={(event) => setFilters({ ...filters, end: event.target.value })} /></label>
+          <button className="primary">Buscar</button>
+          <button type="button" onClick={() => { setFilters(emptyFilters); load(emptyFilters) }}>Limpiar</button>
+        </form>
+      </FloatingFilters>
       <div aria-busy={!history && !error}>
         {error ? <div className="sales-history-state"><p className="alert" role="alert">{error}</p>
           <button type="button" onClick={() => load(request.filters, request.cursors)}>Reintentar</button></div>

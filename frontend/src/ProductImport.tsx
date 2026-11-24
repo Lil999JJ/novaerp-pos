@@ -1,3 +1,4 @@
+import { FloatingForm } from './FloatingForm'
 import { useState, type FormEvent } from 'react'
 import { api, message } from './api'
 
@@ -53,35 +54,36 @@ export function ProductImport({ csrf, onCancel, onImported }: {
     } finally { setBusy(false) }
   }
 
-  return <section className="panel product-form">
-    <h2>Importar productos</h2>
-    <form className="finance-filters" onSubmit={(event) => void validate(event)}>
-      <label>Archivo CSV<input type="file" accept=".csv,text/csv" required disabled={busy} onChange={(event) => {
-        setFile(event.target.files?.[0]); setPreview(undefined); setError(''); setText('')
-      }} /></label>
-      <button type="submit" disabled={busy}>Validar archivo</button>
-      <button type="button" disabled={busy} onClick={onCancel}>Cerrar</button>
-      <a className="button-link" href={template} download="plantilla-productos.csv">Descargar plantilla</a>
-    </form>
-    <p>Usa CSV en UTF-8 con hasta 200 productos por archivo.</p>
-    {error && <p className="alert" role="alert">{error}</p>}
-    {preview && <>
-      {preview.errors.length > 0 && <div className="alert" role="alert">
-        <p>Corrige estas filas antes de importar.</p>
-        <ul>{preview.errors.map((entry) => <li key={entry.line}>Fila {entry.line}. {entry.message}</li>)}</ul>
-      </div>}
-      {preview.products.length > 0 && <div className="table-wrap"><table>
-        <caption>Productos válidos · {preview.products.length}</caption>
-        <thead><tr><th>Fila</th><th>SKU</th><th>Producto</th><th>Código de barras</th>
-          <th className="number">Precio antes de ITBIS</th><th className="number">ITBIS (%)</th><th className="number">Stock inicial</th></tr></thead>
-        <tbody>{preview.products.map((row) => <tr key={row.line}>
-          <td>{row.line}</td><td>{row.sku}</td><td>{row.name}</td><td>{row.barcode || '—'}</td>
-          <td className="number">{amount.format(Number(row.price))}</td><td className="number">{row.tax_rate}</td>
-          <td className="number">{row.stock}</td>
-        </tr>)}</tbody>
-      </table></div>}
-      <button className="primary" type="button" disabled={busy || Boolean(preview.errors.length) || !preview.products.length}
-        onClick={() => void confirm()}>Confirmar importación</button>
-    </>}
-  </section>
+  return <FloatingForm title="Importar productos" busy={busy} onClose={onCancel}>
+    <section className="panel product-form">
+      <form className="finance-filters" onSubmit={(event) => void validate(event)}>
+        <label>Archivo CSV<input type="file" accept=".csv,text/csv" required disabled={busy} onChange={(event) => {
+          setFile(event.target.files?.[0]); setPreview(undefined); setError(''); setText('')
+        }} /></label>
+        <button type="submit" disabled={busy}>Validar archivo</button>
+        <button type="button" disabled={busy} onClick={onCancel}>Cerrar</button>
+        <a className="button-link" href={template} download="plantilla-productos.csv">Descargar plantilla</a>
+      </form>
+      <p>Usa CSV en UTF-8 con hasta 200 productos por archivo.</p>
+      {error && <p className="alert" role="alert">{error}</p>}
+      {preview && <>
+        {preview.errors.length > 0 && <div className="alert" role="alert">
+          <p>Corrige estas filas antes de importar.</p>
+          <ul>{preview.errors.map((entry) => <li key={entry.line}>Fila {entry.line}. {entry.message}</li>)}</ul>
+        </div>}
+        {preview.products.length > 0 && <div className="table-wrap"><table>
+          <caption>Productos válidos · {preview.products.length}</caption>
+          <thead><tr><th>Fila</th><th>SKU</th><th>Producto</th><th>Código de barras</th>
+            <th className="number">Precio antes de ITBIS</th><th className="number">ITBIS (%)</th><th className="number">Stock inicial</th></tr></thead>
+          <tbody>{preview.products.map((row) => <tr key={row.line}>
+            <td>{row.line}</td><td>{row.sku}</td><td>{row.name}</td><td>{row.barcode || '—'}</td>
+            <td className="number">{amount.format(Number(row.price))}</td><td className="number">{row.tax_rate}</td>
+            <td className="number">{row.stock}</td>
+          </tr>)}</tbody>
+        </table></div>}
+        <button className="primary" type="button" disabled={busy || Boolean(preview.errors.length) || !preview.products.length}
+          onClick={() => void confirm()}>Confirmar importación</button>
+      </>}
+    </section>
+  </FloatingForm>
 }

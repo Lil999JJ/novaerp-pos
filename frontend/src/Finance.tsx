@@ -1,3 +1,4 @@
+import { FloatingFilters, FloatingForm } from './FloatingForm'
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { api, message } from './api'
 import { methods } from './payments'
@@ -86,33 +87,36 @@ export function ReconciliationPage({ csrf, canConfirm }: { csrf?: string; canCon
     <>
       {error && <p className="alert" role="alert">{error}</p>}
       {notice && <p className="notice" role="status">{notice}</p>}
-      {selected && <form className="panel" onSubmit={confirm} key={selected.id}>
-        <h2 tabIndex={-1} ref={formTitle}>Conciliar pago de la venta #{selected.sale_id}</h2>
-        <p className="finance-context">{methods[selected.method]} · {formatAmount(selected.amount)}
-          {selected.reference && ' · Referencia de caja ' + selected.reference}</p>
-        <div className="form-grid">
-          <label>Alias de la cuenta de destino<input name="bank_account" maxLength={100} required /></label>
-          <label>Referencia del banco<input name="bank_reference" maxLength={80} required /></label>
-          <label>Monto acreditado<input name="amount" type="number" min="0.01" step="0.01" required /></label>
-        </div>
-        <div className="document-actions">
-          <button className="primary" disabled={busy}>Confirmar abono</button>
-          <button type="button" disabled={busy} onClick={() => { setSelected(undefined); setError('') }}>Cancelar</button>
-        </div>
-      </form>}
+      {selected && <FloatingForm title={`Conciliar pago de la venta #${selected.sale_id}`} headingRef={formTitle} busy={busy} error={error} onClose={() => { setSelected(undefined); setError('') }}>
+        <form className="panel" onSubmit={confirm} key={selected.id}>
+          <p className="finance-context">{methods[selected.method]} · {formatAmount(selected.amount)}
+            {selected.reference && ' · Referencia de caja ' + selected.reference}</p>
+          <div className="form-grid">
+            <label>Alias de la cuenta de destino<input name="bank_account" maxLength={100} required /></label>
+            <label>Referencia del banco<input name="bank_reference" maxLength={80} required /></label>
+            <label>Monto acreditado<input name="amount" type="number" min="0.01" step="0.01" required /></label>
+          </div>
+          <div className="document-actions">
+            <button className="primary" disabled={busy}>Confirmar abono</button>
+            <button type="button" disabled={busy} onClick={() => { setSelected(undefined); setError('') }}>Cancelar</button>
+          </div>
+        </form>
+      </FloatingForm>}
       <section className="panel">
         <h2>Depósitos y transferencias</h2>
-        <form className="finance-filters" onSubmit={searchPayments}>
-          <label>Estado<select value={status} disabled={busy} onChange={(event) => {
-            setSelected(undefined); setError(''); setNotice('')
-            setStatus(event.target.value as Status)
-          }}>
-            <option value="pending">Pendientes</option><option value="confirmed">Conciliados</option><option value="voided">Anulados</option>
-          </select></label>
-          <label>Buscar pagos<input maxLength={80} value={search}
-            onChange={(event) => setSearch(event.target.value)} placeholder="Referencia o número de venta" /></label>
-          <button disabled={busy}>Buscar</button>
-        </form>
+        <FloatingFilters>
+          <form className="finance-filters" onSubmit={searchPayments}>
+            <label>Estado<select value={status} disabled={busy} onChange={(event) => {
+              setSelected(undefined); setError(''); setNotice('')
+              setStatus(event.target.value as Status)
+            }}>
+              <option value="pending">Pendientes</option><option value="confirmed">Conciliados</option><option value="voided">Anulados</option>
+            </select></label>
+            <label>Buscar pagos<input maxLength={80} value={search}
+              onChange={(event) => setSearch(event.target.value)} placeholder="Referencia o número de venta" /></label>
+            <button disabled={busy}>Buscar</button>
+          </form>
+        </FloatingFilters>
         {payments?.length ? <div className="table-wrap"><table>
           <thead><tr><th>Venta</th><th>Método</th><th>Referencia de caja</th><th className="number">Monto</th>
             {status === 'confirmed' && <th>Conciliación</th>}
@@ -175,13 +179,15 @@ export function SalesReportPage() {
   return (
     <>
       {error && <p className="alert" role="alert">{error}</p>}
-      <form className="panel finance-filters" onSubmit={update}>
-        <label>Desde<input type="date" value={range.start} required
-          onChange={(event) => setRange({ ...range, start: event.target.value })} /></label>
-        <label>Hasta<input type="date" value={range.end} required
-          onChange={(event) => setRange({ ...range, end: event.target.value })} /></label>
-        <button className="primary" disabled={busy}>Consultar</button>
-      </form>
+      <FloatingFilters>
+        <form className="panel finance-filters" onSubmit={update}>
+          <label>Desde<input type="date" value={range.start} required
+            onChange={(event) => setRange({ ...range, start: event.target.value })} /></label>
+          <label>Hasta<input type="date" value={range.end} required
+            onChange={(event) => setRange({ ...range, end: event.target.value })} /></label>
+          <button className="primary" disabled={busy}>Consultar</button>
+        </form>
+      </FloatingFilters>
       {report ? <section className="panel sales-report">
         <header className="section-actions">
           <div><h2>Ventas diarias</h2><p>{formatDay(report.start)} – {formatDay(report.end)}</p></div>

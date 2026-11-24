@@ -1,3 +1,4 @@
+import { FloatingFilters } from './FloatingForm'
 import { useEffect, useState, type FormEvent } from 'react'
 import { api, message } from './api'
 
@@ -43,20 +44,22 @@ export function AuditLog() {
   }
 
   return <>
-    <form className="panel finance-filters" onSubmit={search}>
-      <label>Usuario<input type="search" maxLength={150} value={filters.actor}
-        onChange={(event) => setFilters({ ...filters, actor: event.target.value })} /></label>
-      <label>Acción<select value={filters.action} onChange={(event) => setFilters({ ...filters, action: event.target.value })}>
-        <option value="">Todas</option>
-        {Object.entries(actions).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
-      </select></label>
-      <label>Desde<input type="date" value={filters.start} max={filters.end || undefined}
-        onChange={(event) => setFilters({ ...filters, start: event.target.value })} /></label>
-      <label>Hasta<input type="date" value={filters.end} min={filters.start || undefined}
-        onChange={(event) => setFilters({ ...filters, end: event.target.value })} /></label>
-      <button type="submit" className="primary">Buscar</button>
-      <button type="button" onClick={() => { setFilters(emptyFilters); load({ ...emptyFilters, page: 1 }) }}>Limpiar</button>
-    </form>
+    <FloatingFilters>
+      <form className="panel finance-filters" onSubmit={search}>
+        <label>Usuario<input type="search" maxLength={150} value={filters.actor}
+          onChange={(event) => setFilters({ ...filters, actor: event.target.value })} /></label>
+        <label>Acción<select value={filters.action} onChange={(event) => setFilters({ ...filters, action: event.target.value })}>
+          <option value="">Todas</option>
+          {Object.entries(actions).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+        </select></label>
+        <label>Desde<input type="date" value={filters.start} max={filters.end || undefined}
+          onChange={(event) => setFilters({ ...filters, start: event.target.value })} /></label>
+        <label>Hasta<input type="date" value={filters.end} min={filters.start || undefined}
+          onChange={(event) => setFilters({ ...filters, end: event.target.value })} /></label>
+        <button type="submit" className="primary">Buscar</button>
+        <button type="button" onClick={() => { setFilters(emptyFilters); load({ ...emptyFilters, page: 1 }) }}>Limpiar</button>
+      </form>
+    </FloatingFilters>
     <section className="panel" aria-busy={!result && !error}>
       <h2>Cambios registrados</h2>
       {error ? <><p className="alert" role="alert">{error}</p>

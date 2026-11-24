@@ -1,3 +1,4 @@
+import { FloatingForm } from './FloatingForm'
 import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from 'react'
 import {
   ArrowDown, Banknote, Barcode, Boxes, ChartNoAxesCombined, CreditCard, FileText, History, Landmark,
@@ -118,6 +119,9 @@ function App() {
   const [movementProduct, setMovementProduct] = useState<Product>()
   const [mobileMenu, setMobileMenu] = useState(false)
   const registerMenu = useRef<HTMLDialogElement>(null)
+  const [showOpenShift, setShowOpenShift] = useState(false)
+  const [showCheckout, setShowCheckout] = useState(false)
+  const [creditDueOn, setCreditDueOn] = useState('')
   const [showCloseShift, setShowCloseShift] = useState(false)
   const [showCashMovement, setShowCashMovement] = useState(false)
   const [cashAttempt, setCashAttempt] = useState<CashMovementRequest>()
@@ -148,6 +152,7 @@ function App() {
   useEffect(() => {
     if (page !== 'Caja' || !user) return
     function focusSearch(event: globalThis.KeyboardEvent) {
+      if (document.querySelector('dialog[open]')) return
       if (event.key === 'F2' && !event.altKey && !event.ctrlKey && !event.metaKey) {
         event.preventDefault()
         productSearch.current?.select()
@@ -272,6 +277,7 @@ function App() {
       const data = await api<{ shift: Shift }>('shift', csrf, { amount, action, shift_id: shift?.id })
       setShift(action === 'open' ? data.shift : null)
       setClosing(action === 'close' ? data.shift : null)
+      setShowOpenShift(false)
       setShowCloseShift(false)
       setShowCashMovement(false)
       if (action === 'close') {
@@ -379,6 +385,8 @@ function App() {
       }
       setAttemptFailed(false)
       setCheckout(undefined)
+      setShowCheckout(false)
+      setCreditDueOn('')
       setReceipt(result.sale)
       setCart([])
       setSaleCustomer(null)
@@ -407,7 +415,9 @@ function App() {
     setProductForm(undefined)
     setShowProductImport(false)
     setMobileMenu(false)
+    setShowOpenShift(false)
     setShowCloseShift(false)
+    setShowCheckout(false)
     setPage(nextPage)
   }
 
@@ -518,6 +528,7 @@ function App() {
             setCart([]); setProducts([]); setShift(null); setClosing(null)
             setPayments([{ method: 'cash', amount: '', reference: '' }]); setReceipt(undefined)
             setOnCredit(false)
+            setCreditDueOn('')
             setCheckout(undefined); setQuery('')
             setSaleCustomer(null); setCheckoutQuote(null)
             setMovementProduct(undefined)
@@ -579,9 +590,9 @@ function App() {
           {moduleLinks}
         </dialog> : moduleLinks}
       </aside>
-      <main className={page === 'Caja' ? 'workspace operations-workspace register-workspace'
-        : page === 'Ventas' ? 'workspace operations-workspace sales-workspace'
-        : inventoryPage ? 'workspace operations-workspace inventory-workspace' : 'workspace'}>
+      <main key={page} className={page === 'Caja' ? 'module-enter workspace operations-workspace register-workspace'
+        : page === 'Ventas' ? 'module-enter workspace operations-workspace sales-workspace'
+        : inventoryPage ? 'module-enter workspace operations-workspace inventory-workspace' : 'module-enter workspace'}>
         <header className="heading">
           <div><h1>{page}</h1></div>
           {page === 'Inventario' && user.manage_inventory && <div className="document-actions">
@@ -606,30 +617,37 @@ function App() {
               <p>{shift ? 'Apertura · ' + date.format(new Date(shift.opened_at)) : 'Registra el fondo inicial para comenzar a vender.'}</p>
             </div>
           </div>
-          {shift && !showCloseShift ? <div className="shift-current">
+          {shift ? <div className="shift-current">
             <div className="shift-cash"><span>Efectivo esperado</span><strong>{formatAmount(shift.expected_cash)}</strong></div>
             <div className="document-actions">
               <button type="button" aria-expanded={showCashMovement} disabled={busy || Boolean(cashAttempt)}
                 onClick={() => setShowCashMovement(!showCashMovement)}>Movimiento de efectivo</button>
               <button type="button" disabled={busy || attemptFailed || hasItems || Boolean(cashAttempt)}
-                onClick={() => { setShowCashMovement(false); setShowCloseShift(true) }}>Cerrar turno</button>
+                onClick={() => { setError(''); setShowCashMovement(false); setShowCloseShift(true) }}>Cerrar turno</button>
             </div>
-          </div> : <form onSubmit={changeShift} key={shift ? 'close' : 'open'}>
+          </div> : <button type="button" className="primary" aria-haspopup="dialog" disabled={busy || attemptFailed}
+            onClick={() => { setError(''); setShowOpenShift(true) }}>Abrir turno</button>}
+          {(showOpenShift || showCloseShift) && <FloatingForm title={shift ? 'Cerrar turno' : 'Abrir turno'} busy={busy} error={error}
+            onClose={() => { setShowOpenShift(false); setShowCloseShift(false) }}>
+          <form onSubmit={changeShift} key={shift ? 'close' : 'open'}>
             <label>{shift ? 'Efectivo contado' : 'Fondo inicial'}<input name="amount" type="number" inputMode="decimal" min="0" step="0.01" placeholder="0.00" required /></label>
             <button className="primary" disabled={busy || attemptFailed || (Boolean(shift) && hasItems)}>{shift ? 'Confirmar cierre' : 'Abrir turno'}</button>
-            {shift && <button type="button" disabled={busy} onClick={() => setShowCloseShift(false)}>Cancelar</button>}
-          </form>}
+            <button type="button" disabled={busy} onClick={() => { setShowOpenShift(false); setShowCloseShift(false) }}>Cancelar</button>
+          </form></FloatingForm>}
         </section>}
-        {page === 'Caja' && shift && showCashMovement && <form className="panel finance-filters" onSubmit={saveCashMovement}>
-          <label>Tipo de movimiento<select name="direction" defaultValue={cashAttempt?.direction ?? 'in'} disabled={Boolean(cashAttempt)}>
-            {Object.entries(cashDirections).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
-          </select></label>
-          <label>Importe<input name="amount" type="number" inputMode="decimal" min="0.01" max="9999999999.99"
-            step="0.01" required defaultValue={cashAttempt?.amount} disabled={Boolean(cashAttempt)} /></label>
-          <label>Motivo<input name="reason" required maxLength={180} defaultValue={cashAttempt?.reason} disabled={Boolean(cashAttempt)} /></label>
-          <button className="primary" disabled={busy}>{cashAttempt && !busy ? 'Reintentar registro' : 'Registrar movimiento'}</button>
-          <button type="button" disabled={busy || Boolean(cashAttempt)} onClick={() => setShowCashMovement(false)}>Cancelar</button>
-        </form>}
+        {page === 'Caja' && shift && showCashMovement && <FloatingForm title="Movimiento de efectivo" busy={busy || Boolean(cashAttempt)} error={error}
+          onClose={() => setShowCashMovement(false)}>
+          <form className="panel finance-filters" onSubmit={saveCashMovement}>
+            <label>Tipo de movimiento<select name="direction" defaultValue={cashAttempt?.direction ?? 'in'} disabled={Boolean(cashAttempt)}>
+              {Object.entries(cashDirections).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+            </select></label>
+            <label>Importe<input name="amount" type="number" inputMode="decimal" min="0.01" max="9999999999.99"
+              step="0.01" required defaultValue={cashAttempt?.amount} disabled={Boolean(cashAttempt)} /></label>
+            <label>Motivo<input name="reason" required maxLength={180} defaultValue={cashAttempt?.reason} disabled={Boolean(cashAttempt)} /></label>
+            <button className="primary" disabled={busy}>{cashAttempt && !busy ? 'Reintentar registro' : 'Registrar movimiento'}</button>
+            <button type="button" disabled={busy || Boolean(cashAttempt)} onClick={() => setShowCashMovement(false)}>Cancelar</button>
+          </form>
+        </FloatingForm>}
         {page === 'Caja' && closing && <ShiftClosingDocument closing={closing} cashier={user.name} />}
         {page === 'Inventario' && user.manage_inventory && showProductImport && <ProductImport csrf={csrf}
           onCancel={() => setShowProductImport(false)} onImported={(count) => {
@@ -639,25 +657,27 @@ function App() {
             setNotice(count === 1 ? 'Se importó 1 producto.' : `Se importaron ${count} productos.`)
             void refreshProducts().catch(() => setError('La importación se guardó. Recarga la página para actualizar el catálogo.'))
           }} />}
-        {page === 'Inventario' && productForm && <form key={editingProduct?.id ?? 'new'} className="panel product-form" onSubmit={saveProduct}>
-          <h2 ref={productFormHeading} tabIndex={-1}>{editingProduct ? 'Editar producto' : 'Registrar producto'}</h2>
-          <div className="form-grid">
-            <label>SKU<input name="sku" required maxLength={48} defaultValue={editingProduct?.sku} /></label>
-            <label>Nombre<input name="name" required maxLength={140} defaultValue={editingProduct?.name} /></label>
-            <label>Código de barras<input name="barcode" maxLength={48} defaultValue={editingProduct?.barcode ?? ''} /></label>
-            <label>Precio antes de ITBIS<input name="price" type="number" min="0.01" max="9999999999.99"
-              step="0.01" defaultValue={editingProduct?.price} required /></label>
-            <label>ITBIS (%)<input name="tax_rate" type="number" min="0" max="100" step="0.01"
-              defaultValue={editingProduct?.tax_rate ?? '0'} required /></label>
-            {editingProduct ? <label>Estado del producto<select name="active" defaultValue={String(editingProduct.active)}>
-              <option value="true">Activo</option><option value="false">Inactivo</option>
-            </select></label> : <label>Stock inicial<input name="stock" type="number" min="0" max="1000000" defaultValue="0" required /></label>}
-          </div>
-          <div className="document-actions">
-            <button className="primary" disabled={busy || attemptFailed}>Guardar producto</button>
-            <button type="button" disabled={busy} onClick={() => setProductForm(undefined)}>Cancelar</button>
-          </div>
-        </form>}
+        {page === 'Inventario' && productForm && <FloatingForm title={editingProduct ? 'Editar producto' : 'Registrar producto'} headingRef={productFormHeading}
+          busy={busy} error={error} onClose={() => setProductForm(undefined)}>
+          <form key={editingProduct?.id ?? 'new'} className="panel product-form" onSubmit={saveProduct}>
+            <div className="form-grid">
+              <label>SKU<input name="sku" required maxLength={48} defaultValue={editingProduct?.sku} /></label>
+              <label>Nombre<input name="name" required maxLength={140} defaultValue={editingProduct?.name} /></label>
+              <label>Código de barras<input name="barcode" maxLength={48} defaultValue={editingProduct?.barcode ?? ''} /></label>
+              <label>Precio antes de ITBIS<input name="price" type="number" min="0.01" max="9999999999.99"
+                step="0.01" defaultValue={editingProduct?.price} required /></label>
+              <label>ITBIS (%)<input name="tax_rate" type="number" min="0" max="100" step="0.01"
+                defaultValue={editingProduct?.tax_rate ?? '0'} required /></label>
+              {editingProduct ? <label>Estado del producto<select name="active" defaultValue={String(editingProduct.active)}>
+                <option value="true">Activo</option><option value="false">Inactivo</option>
+              </select></label> : <label>Stock inicial<input name="stock" type="number" min="0" max="1000000" defaultValue="0" required /></label>}
+            </div>
+            <div className="document-actions">
+              <button className="primary" disabled={busy || attemptFailed}>Guardar producto</button>
+              <button type="button" disabled={busy} onClick={() => setProductForm(undefined)}>Cancelar</button>
+            </div>
+          </form>
+        </FloatingForm>}
         {page === 'Clientes' && <CustomersPage csrf={csrf} canAdd={user.add_customer} canEdit={user.change_customer} />}
         {page === 'Proveedores' && <CustomersPage directory="suppliers" csrf={csrf} canAdd={user.add_supplier} canEdit={user.change_supplier} />}
         {page === 'Compras' && <PurchasesPage csrf={csrf} products={activeProducts}
@@ -761,14 +781,16 @@ function App() {
                 <button disabled={quantity >= product.stock || busy || attemptFailed} aria-label={'Agregar una unidad de ' + product.name} onClick={() => changeQuantity(product, 1)}><Plus size={16} aria-hidden="true" /></button>
               </div>
             </div>)}</div>}
-            {user.view_customers && hasItems && !checkoutQuote && <fieldset className="basket-customer" disabled={busy || attemptFailed}>
-              <CustomerPicker customer={saleCustomer} onSelect={setSaleCustomer} optional />
-            </fieldset>}
-            {hasItems && <form id="register-payment" onSubmit={registerSale}>
+            {hasItems && showCheckout && <FloatingForm title="Registrar venta" busy={busy} error={error}
+              onClose={() => setShowCheckout(false)}>
+            <form id="register-payment" onSubmit={registerSale}>
+              {user.view_customers && !checkoutQuote && <fieldset className="basket-customer" disabled={busy || attemptFailed}>
+                <CustomerPicker customer={saleCustomer} onSelect={setSaleCustomer} optional />
+              </fieldset>}
               {user.sell_on_credit && <fieldset className="credit-option" disabled={busy || attemptFailed}>
                 <label className="credit-toggle"><input type="checkbox" className="check-input" checked={onCredit} onChange={(event) => setOnCredit(event.target.checked)} /> Vender a crédito</label>
                 {onCredit && <>
-                  <label>Vencimiento del crédito<input name="credit_due_on" type="date" required /></label>
+                  <label>Vencimiento del crédito<input name="credit_due_on" type="date" required value={creditDueOn} onChange={(event) => setCreditDueOn(event.target.value)} /></label>
                   {!saleCustomer && !checkoutQuote && <p>Selecciona el cliente que quedará a cargo del saldo.</p>}
                 </>}
               </fieldset>}
@@ -823,7 +845,14 @@ function App() {
                   <Plus size={16} aria-hidden="true" />Agregar otro pago
                 </button>
               </fieldset>}
-            </form>}
+              <div className="floating-checkout-actions">
+                <p>{onCredit ? 'Total a crédito' : 'Total a cobrar'} <strong>{currency.format(total)}</strong></p>
+                <button className="primary charge" type="submit"
+                  disabled={busy || !shift || (onCredit && !saleCustomer && !checkoutQuote)}>
+                  <CreditCard size={18} aria-hidden="true" />{attemptFailed ? 'Reintentar la misma venta' : onCredit ? 'Registrar venta a crédito' : 'Registrar cobro'}
+                </button>
+              </div>
+            </form></FloatingForm>}
             </div>
             {hasItems && <footer className="basket-footer">
               <dl className="basket-totals">
@@ -831,9 +860,9 @@ function App() {
                 <div><dt>ITBIS</dt><dd>{formatAmount(checkoutQuote?.tax ?? String(taxes / 100))}</dd></div>
                 <div className="total"><dt>{onCredit ? 'Total a crédito' : 'Total a cobrar'}</dt><dd>{currency.format(total)}</dd></div>
               </dl>
-              <button className="primary charge" form="register-payment" type="submit"
-                disabled={busy || !shift || (onCredit && !saleCustomer && !checkoutQuote)}>
-                <CreditCard size={18} aria-hidden="true" />{attemptFailed ? 'Reintentar la misma venta' : onCredit ? 'Registrar venta a crédito' : 'Registrar cobro'}
+              <button className="primary charge" type="button" aria-haspopup="dialog" disabled={busy || !shift}
+                onClick={() => setShowCheckout(true)}>
+                <CreditCard size={18} aria-hidden="true" />{attemptFailed ? 'Abrir cobro pendiente' : 'Preparar cobro'}
               </button>
               {attemptFailed && <button type="button" disabled={busy} onClick={() => { setAttemptFailed(false); setCart([]); setSaleCustomer(null); clearQuote(); navigate('Ventas') }}>Revisar ventas antes de iniciar otro cobro</button>}
             </footer>}
