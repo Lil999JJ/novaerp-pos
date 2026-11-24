@@ -15,6 +15,10 @@ from .views import ZERO, body, endpoint, error, money, pending_payment_voids, st
 BANK_METHODS = (Payment.Method.DEPOSIT, Payment.Method.TRANSFER)
 
 
+def pending_bank_payments():
+    return Payment.objects.filter(method__in=BANK_METHODS, pending=True).filter(~Exists(pending_payment_voids()))
+
+
 @endpoint("GET")
 def reconciliation_queue(request):
     if not request.user.has_perm("pos.view_paymentreconciliation"):
@@ -25,7 +29,7 @@ def reconciliation_queue(request):
     search = string(request.GET.get("q", ""), 80)
     payments = Payment.objects.filter(method__in=BANK_METHODS)
     if status == "pending":
-        payments = payments.filter(pending=True).filter(~Exists(pending_payment_voids()))
+        payments = pending_bank_payments()
     elif status == "voided":
         payments = payments.filter(Exists(pending_payment_voids()))
     else:

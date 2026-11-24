@@ -1,8 +1,10 @@
 from django.urls import path
 
+from pos.dashboard import dashboard
 from pos import accounts, contact_draft, finance, inventory, invoice_draft, mfa_endpoints, payables, product_import, purchasing, receivables, returns, views
 
 urlpatterns = [
+    path("api/dashboard/", dashboard),
     path("api/session/", views.session),
     path("api/login/", views.sign_in),
     path("api/logout/", views.sign_out),

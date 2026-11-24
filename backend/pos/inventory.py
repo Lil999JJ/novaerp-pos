@@ -12,6 +12,8 @@ from .audit import record_audit
 from .models import AuditEvent, Product, StockCount, StockMovement
 from .views import body, endpoint, error, object_id, string
 
+DEFAULT_LOW_STOCK = 5
+
 
 class CsvLine:
     def write(self, value):
@@ -41,7 +43,7 @@ def inventory_report(request):
     if not request.user.has_perm("pos.view_stockmovement"):
         return error("No tienes permiso para consultar el reporte de inventario.", 403)
     status = request.GET.get("status", "active")
-    low = request.GET.get("low", "5")
+    low = request.GET.get("low", str(DEFAULT_LOW_STOCK))
     if not low.isascii() or not low.isdecimal() or len(low) > 10 or int(low) > 2147483647:
         return error("Introduce un límite de stock bajo válido.")
     threshold = int(low)

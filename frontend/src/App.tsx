@@ -2,7 +2,7 @@ import { useToast } from './toast-context'
 import { FloatingForm } from './FloatingForm'
 import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from 'react'
 import {
-  ArrowDown, Banknote, Barcode, Boxes, ChartNoAxesCombined, CreditCard, FileText, History, Landmark,
+  ArrowDown, Banknote, Barcode, Boxes, ChartNoAxesCombined, CreditCard, FileText, History, Landmark, LayoutDashboard,
   LogOut, Menu, Minus, Moon, PackageOpen, Pencil, Plus, Printer, ReceiptText, Search, ShoppingBag, ShoppingBasket,
   Store, Sun, Truck, UsersRound, Wallet, X,
 } from 'lucide-react'
@@ -22,6 +22,7 @@ import { AdminMfaSettings } from './AdminMfaSettings'
 import { AuditLog } from './AuditLog'
 import { Payables } from './Payables'
 import { Receivables } from './Receivables'
+import { Dashboard } from './Dashboard'
 import { ShiftClosingDocument, ShiftClosingsPage, type Shift } from './ShiftClosings'
 import { cashDirections, methods } from './payments'
 import './App.css'
@@ -56,7 +57,7 @@ type Receipt = SaleSummary & {
     pending: boolean; voided: boolean; cash_received: string | null; cash_change: string | null
   })[]
 }
-type Page = 'Caja' | 'Inventario' | 'Ventas' | 'Clientes' | 'Cotizaciones' | 'Compras' | 'Proveedores' | 'Conciliación' | 'Reportes' | 'Cierres de caja' | 'Reporte de inventario' | 'Usuarios' | 'Mi seguridad' | 'Bitácora' | 'Cuentas por pagar' | 'Cuentas por cobrar'
+type Page = 'Dashboard' | 'Caja' | 'Inventario' | 'Ventas' | 'Clientes' | 'Cotizaciones' | 'Compras' | 'Proveedores' | 'Conciliación' | 'Reportes' | 'Cierres de caja' | 'Reporte de inventario' | 'Usuarios' | 'Mi seguridad' | 'Bitácora' | 'Cuentas por pagar' | 'Cuentas por cobrar'
 type Checkout = {
   reference: string; payments: Payment[]; quote_id?: number; customer_id?: number
   credit_due_on?: string
@@ -95,7 +96,7 @@ function readRecoveryLink(): RecoveryLink | undefined {
 function App() {
   const [session, setSession] = useState<Session>()
   const [recovery, setRecovery] = useState(readRecoveryLink)
-  const [page, setPage] = useState<Page>('Caja')
+  const [page, setPage] = useState<Page>('Dashboard')
   const [registerTheme, setRegisterTheme] = useState(readRegisterTheme)
   const [changingTheme, setChangingTheme] = useState(false)
   const [glideTender, setGlideTender] = useState(false)
@@ -174,10 +175,7 @@ function App() {
   }, [page, user])
 
   useEffect(() => {
-    void api<Session>('session').then((data) => {
-      if (data.user && !data.user.sell) setPage('Inventario')
-      setSession(data)
-    }).catch((err) => setError(message(err)))
+    void api<Session>('session').then(setSession).catch((err) => setError(message(err)))
   }, [])
   useEffect(() => {
     if (!user) return
@@ -247,7 +245,7 @@ function App() {
     const data = Object.fromEntries(new FormData(event.currentTarget))
     void perform(async () => {
       const result = await api<Session>(session?.mfa_required ? 'mfa/verify' : 'login', csrf, data)
-      setPage(result.user?.sell ? 'Caja' : 'Inventario')
+      setPage('Dashboard')
       setSession(result)
       if (result.user) notify('Sesión iniciada.', 'success', 'app-action')
     })
@@ -441,6 +439,7 @@ function App() {
 
   function navigate(nextPage: Page) {
     moduleMenu.current?.close()
+    if (nextPage !== page) window.scrollTo({ top: 0, behavior: 'instant' })
     setQuery('')
     setError('')
     setReceipt(undefined)
@@ -517,6 +516,7 @@ function App() {
 
   const modules: { title: string; items: { label: Page; icon: typeof Store; visible: boolean }[] }[] = [
     { title: 'Operación', items: [
+      { label: 'Dashboard', icon: LayoutDashboard, visible: true },
       { label: 'Caja', icon: Store, visible: user.sell },
       { label: 'Ventas', icon: ReceiptText, visible: user.sell || user.view_sales },
       { label: 'Cotizaciones', icon: FileText, visible: user.view_quotes },
@@ -628,6 +628,7 @@ function App() {
       </aside>
       <main key={page} className={page === 'Caja' ? 'module-enter workspace operations-workspace register-workspace'
         : page === 'Ventas' ? 'module-enter workspace operations-workspace sales-workspace'
+        : page === 'Dashboard' ? 'module-enter workspace operations-workspace dashboard-workspace'
         : inventoryPage ? 'module-enter workspace operations-workspace inventory-workspace' : 'module-enter workspace operations-workspace'}>
         <header className="heading">
           <div><h1>{page}</h1></div>
@@ -641,6 +642,7 @@ function App() {
           </div>}
         </header>
         {error && <div className="alert" role="alert">{error}</div>}
+        {page === 'Dashboard' && <Dashboard onNavigate={navigate} />}
         {page === 'Caja' && <section className="panel shift cashier-shift" aria-labelledby="cashier-shift-title">
           <div className="shift-identity">
             <span className="shift-icon"><Wallet size={21} aria-hidden="true" /></span>
