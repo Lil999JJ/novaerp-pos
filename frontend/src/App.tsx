@@ -125,9 +125,11 @@ function App() {
   const productFormHeading = useRef<HTMLHeadingElement>(null)
   const basketHeading = useRef<HTMLHeadingElement>(null)
   const receiptHeading = useRef<HTMLHeadingElement>(null)
+  const receiptTrigger = useRef<HTMLButtonElement>(null)
   const user = session?.user
   const csrf = session?.csrf
   const canScan = page === 'Caja' && Boolean(shift) && !busy && !attemptFailed && !checkoutQuote
+  const themedPage = page === 'Caja' || page === 'Ventas'
 
   useEffect(() => {
     function consumeLink() {
@@ -408,9 +410,10 @@ function App() {
     setPage(nextPage)
   }
 
-  function openReceipt(saleId: number) {
+  function openReceipt(saleId: number, trigger: HTMLButtonElement) {
     void perform(async () => {
       const result = await api<{ sale: Receipt }>('sales/' + saleId)
+      receiptTrigger.current = trigger
       setShowReturns(false)
       setReceipt(result.sale)
     })
@@ -530,10 +533,10 @@ function App() {
   </>
 
   return (
-    <div className={page === 'Caja' ? 'shell cashier-shell' : 'shell'} data-theme={page === 'Caja' ? registerTheme : undefined}>
+    <div className={themedPage ? 'shell cashier-shell' : 'shell'} data-theme={themedPage ? registerTheme : undefined}>
       <aside className={mobileMenu ? 'sidebar menu-expanded' : 'sidebar'}>
         <div className="sidebar-head">
-          {page === 'Caja' && <button className="mobile-menu-button register-menu-trigger" type="button"
+          {themedPage && <button className="mobile-menu-button register-menu-trigger" type="button"
             aria-label="Módulos" aria-haspopup="dialog" aria-expanded={mobileMenu} aria-controls="register-menu"
             onClick={(event) => {
               const dialog = registerMenu.current
@@ -543,9 +546,9 @@ function App() {
               setMobileMenu(true)
             }}><Menu size={19} aria-hidden="true" /><span>Módulos</span></button>}
           <div className="brand"><span className="brand-mark"><Boxes size={21} aria-hidden="true" /></span> NovaERP
-            {page === 'Caja' && <span className="register-brand-page">Caja</span>}
+            {themedPage && <span className="register-brand-page">{page}</span>}
           </div>
-          {page === 'Caja' ? <div className="register-themes" role="group" aria-label="Apariencia de Caja">
+          {themedPage ? <div className="register-themes" role="group" aria-label="Apariencia">
             <button type="button" aria-pressed={registerTheme === 'light'} onClick={() => changeRegisterTheme('light')}>
               <Sun size={15} aria-hidden="true" />Claro
             </button>
@@ -555,7 +558,7 @@ function App() {
           </div> : <button className="mobile-menu-button" type="button" aria-expanded={mobileMenu} aria-controls="app-modules"
             onClick={() => setMobileMenu((open) => !open)}><Menu size={18} aria-hidden="true" /> Módulos</button>}
         </div>
-        {page === 'Caja' ? <dialog ref={registerMenu} className="register-drawer" id="register-menu"
+        {themedPage ? <dialog ref={registerMenu} className="register-drawer" id="register-menu"
           aria-labelledby="register-menu-title" onClose={() => setMobileMenu(false)}
           onCancel={(event) => event.currentTarget.classList.remove('with-motion')}
           onClick={(event) => {
@@ -575,7 +578,8 @@ function App() {
           {moduleLinks}
         </dialog> : moduleLinks}
       </aside>
-      <main className={page === 'Caja' ? 'workspace register-workspace' : 'workspace'}>
+      <main className={page === 'Caja' ? 'workspace operations-workspace register-workspace'
+        : page === 'Ventas' ? 'workspace operations-workspace sales-workspace' : 'workspace'}>
         <header className="heading">
           <div><h1>{page}</h1></div>
           {page === 'Inventario' && user.manage_inventory && <div className="document-actions">
@@ -675,7 +679,7 @@ function App() {
         {page === 'Cotizaciones' && <QuotesPage csrf={csrf} products={activeProducts}
           canAdd={user.add_quote && user.view_customers} canSell={user.sell && !hasItems && !attemptFailed && !busy}
           onConvert={loadQuote} />}
-        {page === 'Ventas' ? <SalesHistory busy={busy} onOpenReceipt={openReceipt} />
+        {page === 'Ventas' ? <SalesHistory busy={busy} selectedId={receipt?.id} onOpenReceipt={openReceipt} />
           : (page === 'Caja' || page === 'Inventario') && <div className={page === 'Caja' ? 'register' : undefined}>
           <section className={page === 'Caja' ? 'panel catalog register-catalog' : 'panel catalog'} aria-labelledby="product-catalog-title">
             <header className="catalog-heading">
@@ -842,8 +846,8 @@ function App() {
           csrf={csrf} viewCounts={user.view_stock_counts} canRecord={user.add_stock_count}
           canReview={user.review_stock_count} onStockChange={refreshProducts}
           onClose={() => setMovementProduct(undefined)} />}
-        {receipt && <section className="panel receipt">
-          <h2 ref={receiptHeading} tabIndex={-1}>Ticket interno #{receipt.id}</h2><p>{date.format(new Date(receipt.created_at))}</p>
+        {receipt && <section className="panel receipt" id="sale-receipt" aria-labelledby="sale-receipt-title">
+          <h2 id="sale-receipt-title" ref={receiptHeading} tabIndex={-1}>Ticket interno #{receipt.id}</h2><p>{date.format(new Date(receipt.created_at))}</p>
           {receipt.customer_name && <p>{receipt.customer_name}</p>}
           {receipt.quote_id && <p>Cotización #{receipt.quote_id}</p>}
           {receipt.lines.map((line, index) => <p key={index}>{line.quantity} × {line.name} · {currency.format(Number(line.unit_price))}</p>)}
@@ -861,10 +865,15 @@ function App() {
           ))}</ul>
           <div className="receipt-actions">
             {(!showReturns || page !== 'Ventas') && <button onClick={() => window.print()}>Imprimir ticket</button>}
-            {page === 'Ventas' && <button onClick={() => setShowReturns(!showReturns)}>
+            {page === 'Ventas' && <button aria-expanded={showReturns} aria-controls={showReturns ? 'sale-return-panel' : undefined}
+              onClick={() => setShowReturns((visible) => !visible)}>
               {showReturns ? 'Ocultar devoluciones' : 'Devoluciones y anulaciones'}
             </button>}
-            <button onClick={() => setReceipt(undefined)}>Cerrar ticket</button>
+            <button onClick={() => {
+              setShowReturns(false)
+              setReceipt(undefined)
+              if (page === 'Ventas') receiptTrigger.current?.focus()
+            }}>Cerrar ticket</button>
           </div>
         </section>}
         {page === 'Ventas' && receipt && showReturns && <SaleReturns key={receipt.id} saleId={receipt.id}

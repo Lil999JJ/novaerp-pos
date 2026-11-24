@@ -180,7 +180,7 @@ export function SaleReturns({ saleId, canReturn, hasShift, csrf, onSaved }: {
 
   return (
     <>
-    <section className="panel sale-returns" aria-labelledby="return-title">
+    <section className="panel sale-returns" id="sale-return-panel" aria-labelledby="return-title">
       <h2 ref={title} id="return-title" tabIndex={-1}>Devoluciones y anulaciones de la venta #{saleId}</h2>
       {error && <p className="alert" role="alert">{error}</p>}
       {notice && <p className="notice" role="status">{notice}</p>}
