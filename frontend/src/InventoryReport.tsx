@@ -12,10 +12,13 @@ type Results = { products: Row[]; count: number; has_next: boolean }
 
 function InventoryTable({ rows }: { rows: Row[] }) {
   if (!rows.length) return <p className="empty">No hay productos con esos filtros.</p>
-  return <div className="table-wrap"><table>
-    <thead><tr><th>SKU</th><th>Producto</th><th>Código de barras</th><th className="number">Existencias</th><th>Estado</th></tr></thead>
+  return <div className="table-wrap"><table className="inventory-report-table">
+    <thead><tr><th scope="col" className="inventory-report-code">SKU</th><th scope="col">Producto</th>
+      <th scope="col" className="inventory-report-code">Código de barras</th><th scope="col" className="number">Existencias</th><th scope="col">Estado</th></tr></thead>
     <tbody>{rows.map((row) => <tr key={row.id}>
-      <td>{row.sku}</td><td>{row.name}</td><td>{row.barcode || '—'}</td>
+      <td className="inventory-report-code">{row.sku}</td>
+      <td>{row.name}<small className="inventory-report-inline-code">SKU {row.sku}{row.barcode && <><br />Código {row.barcode}</>}</small></td>
+      <td className="inventory-report-code">{row.barcode || '—'}</td>
       <td className="number">{integer.format(row.stock)}</td><td>{labels[row.status]}</td>
     </tr>)}</tbody>
   </table></div>
@@ -72,7 +75,7 @@ export function InventoryReport() {
 
   const exportUrl = '/api/' + path + '?' + new URLSearchParams({ ...query.filters, format: 'csv' })
   return <>
-    <form className="panel finance-filters" onSubmit={search}>
+    <form className="panel finance-filters inventory-report-filters" onSubmit={search}>
       <label>Producto<input type="search" maxLength={140} value={filters.q} placeholder="Nombre, SKU o código de barras"
         onChange={(event) => setFilters({ ...filters, q: event.target.value })} /></label>
       <label>Estado<select value={filters.status}

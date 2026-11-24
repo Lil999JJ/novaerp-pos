@@ -72,7 +72,6 @@ a.button-link { color: #203f4d; border-color: #b9cad1; }
 .register-catalog .catalog-heading { padding: 16px 16px 0; }
 .register-tools { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: start; gap: 8px; margin: 12px 16px; }
 .register-tools:has(video:not([hidden])), .register-tools:has(.barcode-scanner .alert) { grid-template-columns: minmax(0, 1fr); }
-.inventory-tools { margin: 14px 0 8px; }
 .register-tools .product-search { position: relative; min-width: 0; }
 .register-tools input { padding-inline: 36px 48px; min-height: 46px; background: #f7fafb; }
 .product-search > svg, .product-search > kbd { position: absolute; top: 50%; transform: translateY(-50%); pointer-events: none; }
@@ -364,6 +363,46 @@ html:has(.register-drawer[open]) { overflow: hidden; scrollbar-gutter: stable; }
 .register-workspace .tender-picker button { color: var(--app-ink); }
 .register-workspace .tender-picker button[aria-pressed="true"] { color: var(--app-accent-strong); }
 .register-workspace .mobile-sale-link { background: var(--app-accent); color: var(--app-white); border-color: var(--app-accent); }
+.operations-workspace a.button-link { color: var(--app-ink); background: var(--register-surface); border-color: var(--app-line); }
+
+.inventory-workspace { padding-top: 26px; }
+.inventory-workspace .heading { margin-bottom: 14px; flex-wrap: wrap; }
+.inventory-catalog.panel { padding: 0; }
+.inventory-catalog .catalog-heading { padding: 15px 16px 0; }
+.inventory-tools {
+  display: flex; align-items: end; flex-wrap: wrap; gap: 8px; padding: 12px 16px;
+  border-bottom: 1px solid var(--app-line);
+}
+.inventory-tools .product-search { position: relative; flex: 1 1 220px; min-width: 0; }
+.inventory-tools .product-search input { padding-inline: 36px 44px; min-height: 44px; }
+.inventory-tools .product-search:not(:has(.clear-search)) input { padding-inline-end: 10px; }
+.inventory-tools label { flex: 0 1 150px; min-width: 110px; }
+.inventory-tools select { min-height: 44px; }
+.inventory-catalog :is(th,td), .inventory-report-table :is(th,td) { padding: 10px 8px; overflow-wrap: anywhere; }
+.inventory-catalog th, .inventory-report-table th { background: var(--app-ground); }
+.inventory-catalog :is(th,td):first-child { padding-inline-start: 16px; }
+.inventory-catalog :is(th,td):last-child { padding-inline-end: 16px; }
+.inventory-catalog tbody tr:last-child td { border-bottom: 0; }
+.inventory-catalog .catalog-stock-mobile, .inventory-report-table .inventory-report-inline-code { display: none; }
+.inventory-catalog .stock-label { color: var(--app-ink); background: var(--app-accent-wash); }
+.inventory-catalog .stock-label.empty-stock { background: var(--register-warning); color: var(--register-warning-text); }
+.inventory-row-actions { justify-content: flex-end; gap: 6px; }
+.inventory-row-actions button { display: inline-flex; align-items: center; gap: 5px; font-size: .8rem; }
+.inventory-report-filters label { flex: 1 1 135px; min-width: 0; }
+.inventory-report-filters label:first-child { flex-basis: 200px; }
+.inventory-workspace .stock-report .section-actions { margin-bottom: 12px; }
+@media screen and (max-width: 540px) {
+  .inventory-workspace .heading h1 { font-size: 1.85rem; }
+  .inventory-catalog .catalog-heading, .inventory-tools { padding-inline: 12px; }
+  .inventory-catalog .catalog-stock, .inventory-report-table .inventory-report-code { display: none; }
+  .inventory-catalog .catalog-stock-mobile, .inventory-report-table .inventory-report-inline-code { display: block; }
+  .inventory-catalog :is(th,td), .inventory-report-table :is(th,td) { padding-inline: 4px; font-size: .8rem; }
+  .inventory-catalog :is(th,td):first-child { padding-inline-start: 8px; }
+  .inventory-catalog :is(th,td):last-child { padding-inline-end: 8px; }
+  .inventory-row-actions button { padding: 0; min-width: 44px; min-height: 44px; justify-content: center; }
+  .inventory-row-actions button span { display: none; }
+  .inventory-report-filters label:first-child { flex-basis: 100%; }
+}
 
 .sales-workspace { padding-top: 26px; }
 .sales-workspace .heading { margin-bottom: 14px; }
@@ -447,8 +486,9 @@ html:has(.register-drawer[open]) { overflow: hidden; scrollbar-gutter: stable; }
     color: #000;
     background: #fff;
   }
-  .operations-workspace :is(.receipt,.shift-report,.return-document).panel { border: 0; color: #000; }
-  .operations-workspace :is(.receipt,.shift-report,.return-document) :is(p,small,th) { color: #000; }
+  .operations-workspace :is(.receipt,.shift-report,.return-document,.stock-report).panel { border: 0; color: #000; }
+  .operations-workspace :is(.receipt,.shift-report,.return-document,.stock-report) :is(p,small,th) { color: #000; }
+  .operations-workspace .inventory-report-table th { background: transparent; }
   .operations-workspace .sales-ticket { max-width: 100%; background: #fff; border-radius: 0; }
   .sales-ticket :is(.sales-ticket-mark,.sales-ticket-header time,dt) { color: #000; }
   .sales-ticket-header { padding-bottom: 5px; }

@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from 'react'
 import {
-  ArrowDown, Banknote, Barcode, Boxes, ChartNoAxesCombined, CreditCard, FileText, Landmark,
-  LogOut, Menu, Minus, Moon, PackageOpen, Plus, Printer, ReceiptText, Search, ShoppingBag, ShoppingBasket,
+  ArrowDown, Banknote, Barcode, Boxes, ChartNoAxesCombined, CreditCard, FileText, History, Landmark,
+  LogOut, Menu, Minus, Moon, PackageOpen, Pencil, Plus, Printer, ReceiptText, Search, ShoppingBag, ShoppingBasket,
   Store, Sun, Truck, UsersRound, Wallet, X,
 } from 'lucide-react'
 import { api as request, ApiError, message } from './api'
@@ -129,7 +129,8 @@ function App() {
   const user = session?.user
   const csrf = session?.csrf
   const canScan = page === 'Caja' && Boolean(shift) && !busy && !attemptFailed && !checkoutQuote
-  const themedPage = page === 'Caja' || page === 'Ventas'
+  const inventoryPage = page === 'Inventario' || page === 'Reporte de inventario'
+  const themedPage = page === 'Caja' || page === 'Ventas' || inventoryPage
 
   useEffect(() => {
     function consumeLink() {
@@ -579,7 +580,8 @@ function App() {
         </dialog> : moduleLinks}
       </aside>
       <main className={page === 'Caja' ? 'workspace operations-workspace register-workspace'
-        : page === 'Ventas' ? 'workspace operations-workspace sales-workspace' : 'workspace'}>
+        : page === 'Ventas' ? 'workspace operations-workspace sales-workspace'
+        : inventoryPage ? 'workspace operations-workspace inventory-workspace' : 'workspace'}>
         <header className="heading">
           <div><h1>{page}</h1></div>
           {page === 'Inventario' && user.manage_inventory && <div className="document-actions">
@@ -681,20 +683,20 @@ function App() {
           onConvert={loadQuote} />}
         {page === 'Ventas' ? <SalesHistory busy={busy} selectedId={receipt?.id} onOpenReceipt={openReceipt} />
           : (page === 'Caja' || page === 'Inventario') && <div className={page === 'Caja' ? 'register' : undefined}>
-          <section className={page === 'Caja' ? 'panel catalog register-catalog' : 'panel catalog'} aria-labelledby="product-catalog-title">
+          <section className={page === 'Caja' ? 'panel catalog register-catalog' : 'panel catalog inventory-catalog'} aria-labelledby="product-catalog-title">
             <header className="catalog-heading">
               <h2 id="product-catalog-title">{page === 'Caja' ? 'Catálogo' : 'Catálogo de inventario'}</h2>
-              {page === 'Caja' && catalogState === 'ready' && <small>{filtered.length} {filtered.length === 1 ? 'producto' : 'productos'}</small>}
+              {catalogState === 'ready' && <small aria-live="polite">{filtered.length} {filtered.length === 1 ? 'producto' : 'productos'}</small>}
             </header>
             <div className={page === 'Caja' ? 'register-tools' : 'inventory-tools'}>
               <div className="product-search">
-                {page === 'Caja' && <Search size={18} aria-hidden="true" />}
+                <Search size={18} aria-hidden="true" />
                 <input ref={productSearch} aria-label="Buscar productos" placeholder={page === 'Caja' ? 'Nombre, SKU o código' : 'Nombre, SKU o código de barras'}
                   aria-keyshortcuts={page === 'Caja' ? 'F2' : undefined}
                   value={query} onChange={(event) => setQuery(event.target.value)} onKeyDown={scan} />
-                {page === 'Caja' && (query ? <button className="clear-search" type="button" aria-label="Limpiar búsqueda"
+                {query ? <button className="clear-search" type="button" aria-label="Limpiar búsqueda"
                   onClick={() => { setQuery(''); productSearch.current?.focus() }}><X size={17} aria-hidden="true" /></button>
-                  : <kbd aria-hidden="true">F2</kbd>)}
+                  : page === 'Caja' && <kbd aria-hidden="true">F2</kbd>}
               </div>
               {page === 'Inventario' && (user.change_products || user.view_movements) &&
                 <label>Estado<select value={catalogFilter} onChange={(event) => setCatalogFilter(event.target.value)}>
@@ -708,24 +710,24 @@ function App() {
                 </button></div>)}
             </div>
             {filtered.length ? <div className="table-wrap"><table>
-              <thead><tr><th>Producto</th><th className={'number' + (page === 'Caja' ? ' catalog-stock' : '')}>Stock</th><th className="number">Precio</th>
+              <thead><tr><th scope="col">Producto</th><th scope="col" className="number catalog-stock">Stock</th><th scope="col" className="number">Precio</th>
                 {(page === 'Caja' || user.view_movements || user.change_products) && <th aria-label="Acciones" />}</tr></thead>
               <tbody>{filtered.map((product) => <tr key={product.id}>
                 <td><strong>{product.name}</strong><small>{product.sku}{!product.active && ' · Inactivo'}</small>
-                  {page === 'Caja' && <small className="catalog-stock-mobile">{product.stock ? 'Stock: ' + product.stock : 'Agotado'}</small>}</td>
-                <td className={'number' + (page === 'Caja' ? ' catalog-stock' : '')}>{page === 'Caja' ? <span className={product.stock ? 'stock-label' : 'stock-label empty-stock'}>
+                  <small className="catalog-stock-mobile">{product.stock ? 'Stock: ' + product.stock : 'Agotado'}</small></td>
+                <td className="number catalog-stock"><span className={product.stock ? 'stock-label' : 'stock-label empty-stock'}>
                   {product.stock || 'Agotado'}
-                </span> : product.stock}</td>
+                </span></td>
                 <td className="number">{currency.format(Number(product.price))}</td>
                 {page === 'Caja' && <td className="catalog-action"><button aria-label={'Agregar ' + product.name}
                   disabled={!canScan || product.stock <= (cartQuantities.get(product.id) ?? 0)}
                   onClick={() => changeQuantity(product, 1)}><Plus size={17} aria-hidden="true" /><span>Agregar</span></button>
                   {cartQuantities.has(product.id) && <small className="catalog-reserved">{cartQuantities.get(product.id)} en venta</small>}</td>}
-                {page === 'Inventario' && (user.view_movements || user.change_products) && <td><div className="document-actions">
+                {page === 'Inventario' && (user.view_movements || user.change_products) && <td><div className="document-actions inventory-row-actions">
                   {user.change_products && <button type="button" aria-label={'Editar ' + product.name} disabled={busy || attemptFailed}
-                    onClick={() => { setShowProductImport(false); setProductForm(product) }}>Editar</button>}
-                  {user.view_movements && <button aria-label={'Ver movimientos de ' + product.name}
-                    onClick={() => setMovementProduct(product)}>Movimientos</button>}
+                    onClick={() => { setShowProductImport(false); setProductForm(product) }}><Pencil size={15} aria-hidden="true" /><span>Editar</span></button>}
+                  {user.view_movements && <button type="button" aria-label={'Ver movimientos de ' + product.name}
+                    onClick={() => setMovementProduct(product)}><History size={16} aria-hidden="true" /><span>Movimientos</span></button>}
                 </div></td>}
               </tr>)}</tbody>
             </table></div> : <div className="empty catalog-empty">
