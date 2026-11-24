@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from 
 import {
   ArrowDown, Banknote, Barcode, Boxes, ChartNoAxesCombined, CreditCard, FileText, Landmark,
   LogOut, Menu, Minus, PackageOpen, Plus, ReceiptText, Search, ShoppingBag, ShoppingBasket,
-  Store, Truck, UsersRound, Wallet,
+  Store, Truck, UsersRound, Wallet, X,
 } from 'lucide-react'
 import { api as request, ApiError, message } from './api'
 import { CustomerPicker, CustomersPage, QuotesPage, type Customer, type Quote } from './Commerce'
@@ -182,6 +182,7 @@ function App() {
   const total = checkoutQuote ? Number(checkoutQuote.total) : (subtotal + taxes) / 100
   const hasItems = cart.length > 0 || checkoutQuote !== null
   const basketQuantity = (checkoutQuote?.lines ?? cart).reduce((sum, line) => sum + line.quantity, 0)
+  const cartQuantities = new Map(cart.map(({ product, quantity }) => [product.id, quantity]))
 
   async function perform(work: () => Promise<void>) {
     setBusy(true)
@@ -512,7 +513,6 @@ function App() {
       <main className={page === 'Caja' ? 'workspace register-workspace' : 'workspace'}>
         <header className="heading">
           <div><h1>{page}</h1></div>
-          {page === 'Caja' && <span className={shift ? 'status open' : 'status'}>{shift ? 'Turno abierto' : 'Turno cerrado'}</span>}
           {page === 'Inventario' && user.manage_inventory && <div className="document-actions">
             <button type="button" disabled={busy || attemptFailed} onClick={() => {
               setProductForm(undefined); setShowProductImport(true)
@@ -524,11 +524,14 @@ function App() {
         </header>
         {error && <div className="alert" role="alert">{error}</div>}
         {notice && <div className="notice" role="status">{notice}</div>}
-        {page === 'Caja' && <section className="panel shift cashier-shift">
+        {page === 'Caja' && <section className="panel shift cashier-shift" aria-labelledby="cashier-shift-title">
           <div className="shift-identity">
             <span className="shift-icon"><Wallet size={21} aria-hidden="true" /></span>
             <div>
-              <h2>{shift ? 'Turno #' + shift.id : 'Abrir turno'}</h2>
+              <div className="shift-label">
+                <h2 id="cashier-shift-title">{shift ? 'Turno #' + shift.id : 'Turno de caja'}</h2>
+                <span className={shift ? 'status open' : 'status'}>{shift ? 'Abierto' : 'Cerrado'}</span>
+              </div>
               <p>{shift ? 'Apertura · ' + date.format(new Date(shift.opened_at)) : 'Registra el fondo inicial para comenzar a vender.'}</p>
             </div>
           </div>
@@ -609,17 +612,20 @@ function App() {
           onConvert={loadQuote} />}
         {page === 'Ventas' ? <SalesHistory busy={busy} onOpenReceipt={openReceipt} />
           : (page === 'Caja' || page === 'Inventario') && <div className={page === 'Caja' ? 'register' : undefined}>
-          <section className={page === 'Caja' ? 'panel catalog register-catalog' : 'panel catalog'}>
+          <section className={page === 'Caja' ? 'panel catalog register-catalog' : 'panel catalog'} aria-labelledby="product-catalog-title">
             <header className="catalog-heading">
-              <h2>{page === 'Caja' ? 'Catálogo de venta' : 'Catálogo de inventario'}</h2>
+              <h2 id="product-catalog-title">{page === 'Caja' ? 'Catálogo de venta' : 'Catálogo de inventario'}</h2>
               {page === 'Caja' && catalogState === 'ready' && <small>{filtered.length} {filtered.length === 1 ? 'producto' : 'productos'}</small>}
             </header>
             <div className={page === 'Caja' ? 'register-tools' : 'inventory-tools'}>
               <div className="product-search">
                 {page === 'Caja' && <Search size={18} aria-hidden="true" />}
-                <input ref={productSearch} aria-label="Buscar productos" placeholder="Nombre, SKU o código de barras"
+                <input ref={productSearch} aria-label="Buscar productos" placeholder={page === 'Caja' ? 'Nombre, SKU o código' : 'Nombre, SKU o código de barras'}
+                  aria-keyshortcuts={page === 'Caja' ? 'F2' : undefined}
                   value={query} onChange={(event) => setQuery(event.target.value)} onKeyDown={scan} />
-                {page === 'Caja' && <kbd aria-hidden="true">F2</kbd>}
+                {page === 'Caja' && (query ? <button className="clear-search" type="button" aria-label="Limpiar búsqueda"
+                  onClick={() => { setQuery(''); productSearch.current?.focus() }}><X size={17} aria-hidden="true" /></button>
+                  : <kbd aria-hidden="true">F2</kbd>)}
               </div>
               {page === 'Inventario' && (user.change_products || user.view_movements) &&
                 <label>Estado<select value={catalogFilter} onChange={(event) => setCatalogFilter(event.target.value)}>
@@ -633,17 +639,19 @@ function App() {
                 </button></div>)}
             </div>
             {filtered.length ? <div className="table-wrap"><table>
-              <thead><tr><th>Producto</th><th className="number">Stock</th><th className="number">Precio</th>
+              <thead><tr><th>Producto</th><th className={'number' + (page === 'Caja' ? ' catalog-stock' : '')}>Stock</th><th className="number">Precio</th>
                 {(page === 'Caja' || user.view_movements || user.change_products) && <th aria-label="Acciones" />}</tr></thead>
               <tbody>{filtered.map((product) => <tr key={product.id}>
-                <td><strong>{product.name}</strong><small>{product.sku}{!product.active && ' · Inactivo'}</small></td>
-                <td className="number">{page === 'Caja' ? <span className={product.stock ? 'stock-label' : 'stock-label empty-stock'}>
+                <td><strong>{product.name}</strong><small>{product.sku}{!product.active && ' · Inactivo'}</small>
+                  {page === 'Caja' && <small className="catalog-stock-mobile">{product.stock ? 'Stock: ' + product.stock : 'Agotado'}</small>}</td>
+                <td className={'number' + (page === 'Caja' ? ' catalog-stock' : '')}>{page === 'Caja' ? <span className={product.stock ? 'stock-label' : 'stock-label empty-stock'}>
                   {product.stock || 'Agotado'}
                 </span> : product.stock}</td>
                 <td className="number">{currency.format(Number(product.price))}</td>
                 {page === 'Caja' && <td className="catalog-action"><button aria-label={'Agregar ' + product.name}
-                  disabled={!canScan || product.stock <= (cart.find((line) => line.product.id === product.id)?.quantity ?? 0)}
-                  onClick={() => changeQuantity(product, 1)}><Plus size={17} aria-hidden="true" /><span>Agregar</span></button></td>}
+                  disabled={!canScan || product.stock <= (cartQuantities.get(product.id) ?? 0)}
+                  onClick={() => changeQuantity(product, 1)}><Plus size={17} aria-hidden="true" /><span>Agregar</span></button>
+                  {cartQuantities.has(product.id) && <small className="catalog-reserved">{cartQuantities.get(product.id)} en venta</small>}</td>}
                 {page === 'Inventario' && (user.view_movements || user.change_products) && <td><div className="document-actions">
                   {user.change_products && <button type="button" aria-label={'Editar ' + product.name} disabled={busy || attemptFailed}
                     onClick={() => { setShowProductImport(false); setProductForm(product) }}>Editar</button>}
@@ -659,11 +667,12 @@ function App() {
                     ? 'No encontramos productos con esos filtros.' : 'Todavía no hay productos en el catálogo.'}</p>}
             </div>}
           </section>
-          {page === 'Caja' && <section className="panel cart">
+          {page === 'Caja' && <section className="panel cart" aria-labelledby="current-sale-title">
             <header className="basket-heading">
-              <h2 ref={basketHeading} tabIndex={-1}>Venta actual</h2>
-              <span>{basketQuantity} {basketQuantity === 1 ? 'unidad' : 'unidades'}</span>
+              <h2 id="current-sale-title" ref={basketHeading} tabIndex={-1}>Venta actual</h2>
+              <span aria-live="polite">{basketQuantity} {basketQuantity === 1 ? 'unidad' : 'unidades'}</span>
             </header>
+            <div className="basket-body">
             {!hasItems && <div className="empty-basket">
               <span><ShoppingBasket size={25} aria-hidden="true" /></span>
               <strong>Carrito vacío</strong>
@@ -673,9 +682,7 @@ function App() {
               <strong>Cotización #{checkoutQuote.id} · {checkoutQuote.customer_name}</strong>
               {checkoutQuote.lines.map((line, index) => <p key={index}>{line.quantity} × {line.name}</p>)}
               <button disabled={busy || attemptFailed} onClick={clearQuote}>Retirar cotización</button>
-            </div> : user.view_customers && hasItems && <fieldset disabled={busy || attemptFailed}>
-              <CustomerPicker customer={saleCustomer} onSelect={setSaleCustomer} optional />
-            </fieldset>}
+            </div> : null}
             {cart.length > 0 && <div className="basket-lines">{cart.map(({ product, quantity }) => <div className="cart-item" key={product.id}>
               <div><strong>{product.name}</strong><small>{formatAmount(product.price)} c/u</small></div><div className="stepper">
                 <button disabled={busy || attemptFailed} aria-label={'Quitar una unidad de ' + product.name} onClick={() => changeQuantity(product, -1)}><Minus size={16} aria-hidden="true" /></button>
@@ -683,13 +690,16 @@ function App() {
                 <button disabled={quantity >= product.stock || busy || attemptFailed} aria-label={'Agregar una unidad de ' + product.name} onClick={() => changeQuantity(product, 1)}><Plus size={16} aria-hidden="true" /></button>
               </div>
             </div>)}</div>}
-            <dl><div><dt>Subtotal</dt><dd>{formatAmount(checkoutQuote?.subtotal ?? String(subtotal / 100))}</dd></div>
+            {user.view_customers && hasItems && !checkoutQuote && <fieldset className="basket-customer" disabled={busy || attemptFailed}>
+              <CustomerPicker customer={saleCustomer} onSelect={setSaleCustomer} optional />
+            </fieldset>}
+            {hasItems && <dl className="basket-totals"><div><dt>Subtotal</dt><dd>{formatAmount(checkoutQuote?.subtotal ?? String(subtotal / 100))}</dd></div>
               <div><dt>ITBIS</dt><dd>{formatAmount(checkoutQuote?.tax ?? String(taxes / 100))}</dd></div>
               <div className="total"><dt>Total</dt><dd>{currency.format(total)}</dd></div>
-            </dl>
-            {hasItems && <form onSubmit={registerSale}>
-              {user.sell_on_credit && <fieldset disabled={busy || attemptFailed}>
-                <label><input type="checkbox" className="check-input" checked={onCredit} onChange={(event) => setOnCredit(event.target.checked)} /> Vender a crédito</label>
+            </dl>}
+            {hasItems && <form id="register-payment" onSubmit={registerSale}>
+              {user.sell_on_credit && <fieldset className="credit-option" disabled={busy || attemptFailed}>
+                <label className="credit-toggle"><input type="checkbox" className="check-input" checked={onCredit} onChange={(event) => setOnCredit(event.target.checked)} /> Vender a crédito</label>
                 {onCredit && <>
                   <label>Vencimiento del crédito<input name="credit_due_on" type="date" required /></label>
                   {!saleCustomer && !checkoutQuote && <p>Selecciona el cliente que quedará a cargo del saldo.</p>}
@@ -737,13 +747,20 @@ function App() {
                     </div>
                   )
                 })}
-                <button type="button" disabled={payments.length >= 8} onClick={() => setPayments((current) => [...current, { method: 'cash', amount: '', reference: '' }])}>Agregar otro pago</button>
+                <button className="another-payment" type="button" disabled={payments.length >= 8}
+                  onClick={() => setPayments((current) => [...current, { method: 'cash', amount: '', reference: '' }])}>
+                  <Plus size={16} aria-hidden="true" />Agregar otro pago
+                </button>
               </fieldset>}
-              <button className="primary charge" disabled={busy || !shift || (onCredit && !saleCustomer && !checkoutQuote)}>
+            </form>}
+            </div>
+            {hasItems && <footer className="basket-footer">
+              <button className="primary charge" form="register-payment" type="submit"
+                disabled={busy || !shift || (onCredit && !saleCustomer && !checkoutQuote)}>
                 <CreditCard size={18} aria-hidden="true" />{attemptFailed ? 'Reintentar la misma venta' : onCredit ? 'Registrar venta a crédito' : 'Registrar cobro'}
               </button>
               {attemptFailed && <button type="button" disabled={busy} onClick={() => { setAttemptFailed(false); setCart([]); setSaleCustomer(null); clearQuote(); navigate('Ventas') }}>Revisar ventas antes de iniciar otro cobro</button>}
-            </form>}
+            </footer>}
           </section>}
         </div>}
         {page === 'Caja' && hasItems && <button className="mobile-sale-link" type="button"
