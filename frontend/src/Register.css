@@ -123,10 +123,32 @@ a.button-link { color: #203f4d; border-color: #b9cad1; }
 .credit-option .credit-toggle { display: flex; align-items: center; gap: 8px; min-height: 38px; }
 .credit-toggle .check-input { width: 18px; flex: 0 0 18px; margin: 0; accent-color: var(--app-accent); }
 .credit-option label + label { margin-top: 6px; }
-.tender-picker { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; margin-block: 4px 11px; }
-.tender-picker button { display: flex; align-items: center; gap: 7px; padding-inline: 8px; min-width: 0; font-size: .79rem; }
+.tender-picker {
+  --segment-height: 44px;
+  display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); grid-auto-rows: var(--segment-height);
+  position: relative; isolation: isolate; gap: 2px; padding: 3px; margin-block: 4px 11px;
+  border: 1px solid var(--app-line); border-radius: 10px; background: var(--register-track);
+}
+.tender-picker button { position: relative; display: flex; justify-content: center; align-items: center; gap: 6px; min-width: 0; padding: 3px; font-size: .79rem; border: 0; background: transparent; }
 .tender-picker button svg { flex: 0 0 auto; }
-.tender-picker button[aria-pressed="true"] { background: #dff1ea; color: #104c45; border-color: #62958b; }
+.tender-picker button[aria-pressed="true"] { color: var(--app-accent-strong); font-weight: 700; }
+.tender-lens {
+  position: absolute; inset: 3px auto auto 3px; width: calc((100% - 8px) / 2); height: var(--segment-height);
+  border: 1px solid var(--register-glass-edge); border-radius: 7px; background: var(--register-surface);
+  box-shadow: 0 2px 6px var(--register-glass-shadow); pointer-events: none;
+  transform: translate(var(--lens-x, 0), var(--lens-y, 0));
+}
+.tender-picker:is([data-method="card"], [data-method="deposit"]) { --lens-x: calc(100% + 2px); }
+.tender-picker:is([data-method="transfer"], [data-method="deposit"]) { --lens-y: calc(100% + 2px); }
+@supports (backdrop-filter: blur(1px)) {
+  .tender-lens { background: var(--register-glass); backdrop-filter: blur(10px) saturate(135%); }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .tender-lens.glide { transition: transform 200ms var(--press-ease); }
+}
+@media (prefers-reduced-transparency: reduce), (prefers-contrast: more) {
+  .tender-lens { background: var(--register-surface); backdrop-filter: none; border-color: var(--app-accent-strong); }
+}
 .register .payment { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 .register .cash-change { background: #edf5ee; border-radius: 6px; padding: 6px 8px; }
 .register .cash-short { background: #fff0df; color: #7b3f13; }
@@ -212,4 +234,109 @@ a.button-link { color: #203f4d; border-color: #b9cad1; }
 @media print {
   .mobile-sale-link { display: none; }
   .workspace.register-workspace { padding: 0; }
+}
+
+/* Caja keeps its own explicit theme so text and surfaces always change together. */
+.cashier-shell {
+  color-scheme: only light;
+  --app-ground: #f6f5f0;
+  --app-ink: #172624;
+  --app-muted: #3e4e4b;
+  --app-line: #deded4;
+  --app-accent: #174c42;
+  --app-accent-strong: #103b33;
+  --app-accent-wash: #e7efe8;
+  --app-white: #fff;
+  --register-surface: #fffefa;
+  --register-track: #eceee7;
+  --register-glass: #ffffffba;
+  --register-glass-edge: #fff;
+  --register-glass-shadow: #25352a33;
+  --register-warning: #f7e9d8;
+  --register-warning-text: #743c16;
+  --register-success: #e5f2e9;
+  --register-success-text: #21583d;
+  --register-error: #fbedeb;
+  --register-error-text: #842d22;
+  display: block;
+  color: var(--app-ink);
+  background: var(--app-ground);
+}
+.cashier-shell[data-theme="dark"] {
+  color-scheme: only dark;
+  --app-ground: #191d1d;
+  --app-ink: #eef2ee;
+  --app-muted: #b1bfba;
+  --app-line: #404b47;
+  --app-accent: #a9ebd7;
+  --app-accent-strong: #c2f1e3;
+  --app-accent-wash: #2d3935;
+  --app-white: #142a23;
+  --register-surface: #232827;
+  --register-track: #2d3935;
+  --register-glass: #496059bc;
+  --register-glass-edge: #7c9b8d;
+  --register-glass-shadow: #10161566;
+  --register-warning: #432e20;
+  --register-warning-text: #ffcb9e;
+  --register-success: #253a30;
+  --register-success-text: #b1e8c4;
+  --register-error: #432b29;
+  --register-error-text: #ffd3cd;
+}
+.cashier-shell .sidebar { color: var(--app-ink); background: var(--register-surface); padding: 10px clamp(16px, 3vw, 45px); gap: 12px; border-bottom: 1px solid var(--app-line); }
+.cashier-shell .sidebar-head { width: 100%; max-width: 1410px; margin-inline: auto; justify-content: flex-start; }
+.cashier-shell .sidebar .brand { padding: 0; font-size: 1rem; white-space: nowrap; }
+.cashier-shell .brand-mark { width: 32px; height: 32px; border-radius: 6px; background: var(--app-accent); color: var(--app-white); }
+.register-brand-page { border-inline-start: 1px solid var(--app-line); color: var(--app-muted); padding-inline-start: 10px; font-size: .8rem; font-weight: 500; }
+.cashier-shell .sidebar .mobile-menu-button { display: flex; min-height: 44px; padding-inline: 8px; }
+.cashier-shell .sidebar:not(.menu-expanded) :is(nav,.account) { display: none; }
+.cashier-shell .sidebar nav { grid-template-columns: repeat(auto-fit,minmax(min(100%, 180px),1fr)); gap: 12px; }
+.cashier-shell .nav-group { grid-template-columns: minmax(0,1fr); align-content: start; }
+.cashier-shell .sidebar :is(button,.nav-group button,.nav-group p,.account button) { color: var(--app-ink); }
+.cashier-shell .sidebar :is(button:hover,button[aria-current]) { background: var(--app-accent-wash); color: var(--app-accent-strong); }
+.cashier-shell .sidebar button:focus-visible { outline-color: var(--app-accent); }
+.cashier-shell .account { border-color: var(--app-line); }
+.register-themes { display: flex; gap: 2px; margin-inline-start: auto; padding: 2px; border: 1px solid var(--app-line); border-radius: 8px; background: var(--app-ground); }
+.cashier-shell .register-themes button { display: flex; align-items: center; gap: 5px; min-height: 38px; padding: 4px 8px; font-size: .8rem; }
+.cashier-shell .register-themes button[aria-pressed="true"] { background: var(--register-surface); color: var(--app-accent-strong); border-color: var(--app-line); }
+.cashier-shell > .workspace { margin-inline: auto; }
+.register-workspace .panel { background: var(--register-surface); border-color: var(--app-line); border-radius: 11px; }
+.register-workspace :is(p,small,th) { color: var(--app-muted); }
+.register-workspace :is(td,th,.basket-lines .cart-item) { border-color: var(--app-line); }
+.register-workspace :is(input,select,textarea) { background: var(--app-ground); color: var(--app-ink); border-color: var(--app-line); }
+.register-workspace input::placeholder { color: var(--app-muted); opacity: 1; }
+.register-workspace button:not(.primary,.mobile-sale-link,.tender-picker button) { background: var(--register-surface); color: var(--app-ink); border-color: var(--app-line); }
+.register-workspace button:not(:disabled,.primary,.mobile-sale-link,.tender-picker button):hover { background: var(--app-accent-wash); border-color: var(--app-muted); }
+.register-workspace .product-search .clear-search { background: transparent; border-color: transparent; }
+.register-workspace .product-search .clear-search:hover { background: var(--app-accent-wash); }
+.register-workspace :is(.product-search > svg, .product-search kbd, .catalog-heading small, .basket-heading span) { color: var(--app-muted); }
+.register-workspace :is(.product-search kbd,.register-catalog th,.register-catalog tbody tr:hover,.basket-footer) { background: var(--app-ground); }
+.register-workspace .basket-heading { background: var(--register-surface); }
+.register-workspace .basket-heading span { padding: 0; background: none; }
+.register-workspace :is(.shift-icon,.empty-basket span,.stock-label) { background: var(--app-accent-wash); color: var(--app-accent-strong); }
+.register-workspace .stock-label.empty-stock, .register-workspace .cash-short { background: var(--register-warning); color: var(--register-warning-text); }
+.register-workspace .status { background: var(--register-track); color: var(--app-muted); }
+.register-workspace :is(.status.open,.cash-change:not(.cash-short),.notice) { background: var(--register-success); color: var(--register-success-text); }
+.register-workspace .alert { background: var(--register-error); color: var(--register-error-text); border-color: var(--register-error-text); }
+.register-workspace .tender-picker button { color: var(--app-ink); }
+.register-workspace .tender-picker button[aria-pressed="true"] { color: var(--app-accent-strong); }
+.register-workspace .mobile-sale-link { background: var(--app-accent); color: var(--app-white); border-color: var(--app-accent); }
+
+@media (max-width: 480px) {
+  .cashier-shell .sidebar-head { gap: 6px; flex-wrap: wrap; }
+  .register-brand-page { display: none; }
+  .cashier-shell .sidebar .mobile-menu-button { font-size: .8rem; padding-inline: 4px; }
+  .cashier-shell .register-themes button { min-height: 44px; padding-inline: 5px; }
+}
+@media print {
+  .cashier-shell[data-theme] {
+    --app-line: #ccc;
+    --register-surface: #fff;
+    color-scheme: only light;
+    color: #000;
+    background: #fff;
+  }
+  .register-workspace :is(.receipt,.shift-report).panel { border: 0; color: #000; }
+  .register-workspace :is(.receipt,.shift-report) :is(p,small,th) { color: #000; }
 }

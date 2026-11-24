@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from 'react'
 import {
   ArrowDown, Banknote, Barcode, Boxes, ChartNoAxesCombined, CreditCard, FileText, Landmark,
-  LogOut, Menu, Minus, PackageOpen, Plus, ReceiptText, Search, ShoppingBag, ShoppingBasket,
-  Store, Truck, UsersRound, Wallet, X,
+  LogOut, Menu, Minus, Moon, PackageOpen, Plus, ReceiptText, Search, ShoppingBag, ShoppingBasket,
+  Store, Sun, Truck, UsersRound, Wallet, X,
 } from 'lucide-react'
 import { api as request, ApiError, message } from './api'
 import { CustomerPicker, CustomersPage, QuotesPage, type Customer, type Quote } from './Commerce'
@@ -61,6 +61,19 @@ type Checkout = {
 }
 
 const paymentIcons = { cash: Banknote, card: CreditCard, deposit: Landmark, transfer: Wallet }
+const tenderOrder = ['cash', 'card', 'transfer', 'deposit'] as const
+type RegisterTheme = 'light' | 'dark'
+const registerThemeKey = 'novaerp.register-theme'
+
+function readRegisterTheme(): RegisterTheme {
+  try {
+    const preference = window.localStorage.getItem(registerThemeKey)
+    if (preference === 'light' || preference === 'dark') return preference
+  } catch {
+    // The register remains usable when browser storage is unavailable.
+  }
+  return window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'
+}
 const currency = new Intl.NumberFormat('es-DO', { style: 'currency', currency: 'DOP' })
 const date = new Intl.DateTimeFormat('es-DO', { dateStyle: 'medium', timeStyle: 'short', timeZone: 'America/Santo_Domingo' })
 const dateOnly = new Intl.DateTimeFormat('es-DO', { dateStyle: 'medium', timeZone: 'UTC' })
@@ -80,6 +93,8 @@ function App() {
   const [session, setSession] = useState<Session>()
   const [recovery, setRecovery] = useState(readRecoveryLink)
   const [page, setPage] = useState<Page>('Caja')
+  const [registerTheme, setRegisterTheme] = useState(readRegisterTheme)
+  const [glideTender, setGlideTender] = useState(false)
   const [products, setProducts] = useState<Product[]>([])
   const [catalogState, setCatalogState] = useState<'loading' | 'ready' | 'failed'>('loading')
   const [shift, setShift] = useState<Shift | null>(null)
@@ -189,6 +204,15 @@ function App() {
     setError('')
     setNotice('')
     try { await work() } catch (err) { setError(message(err)) } finally { setBusy(false) }
+  }
+
+  function changeRegisterTheme(theme: RegisterTheme) {
+    setRegisterTheme(theme)
+    try {
+      window.localStorage.setItem(registerThemeKey, theme)
+    } catch {
+      // The current view still uses the chosen theme.
+    }
   }
 
   function signIn(event: FormEvent<HTMLFormElement>) {
@@ -470,12 +494,22 @@ function App() {
   const editingProduct = productForm === 'new' ? undefined : productForm
 
   return (
-    <div className="shell">
+    <div className={page === 'Caja' ? 'shell cashier-shell' : 'shell'} data-theme={page === 'Caja' ? registerTheme : undefined}>
       <aside className={mobileMenu ? 'sidebar menu-expanded' : 'sidebar'}>
         <div className="sidebar-head">
-          <div className="brand"><span className="brand-mark"><Boxes size={21} aria-hidden="true" /></span> NovaERP</div>
+          <div className="brand"><span className="brand-mark"><Boxes size={21} aria-hidden="true" /></span> NovaERP
+            {page === 'Caja' && <span className="register-brand-page">Caja</span>}
+          </div>
+          {page === 'Caja' && <div className="register-themes" role="group" aria-label="Apariencia de Caja">
+            <button type="button" aria-pressed={registerTheme === 'light'} onClick={() => changeRegisterTheme('light')}>
+              <Sun size={15} aria-hidden="true" />Claro
+            </button>
+            <button type="button" aria-pressed={registerTheme === 'dark'} onClick={() => changeRegisterTheme('dark')}>
+              <Moon size={15} aria-hidden="true" />Oscuro
+            </button>
+          </div>}
           <button className="mobile-menu-button" type="button" aria-expanded={mobileMenu} aria-controls="app-modules"
-            onClick={() => setMobileMenu(!mobileMenu)}><Menu size={18} aria-hidden="true" /> Módulos</button>
+            onClick={() => setMobileMenu((open) => !open)}><Menu size={18} aria-hidden="true" /> Módulos</button>
         </div>
         <nav id="app-modules" aria-label="Módulos">
           {modules.map(({ title, items }) => items.some((item) => item.visible) && (
@@ -614,7 +648,7 @@ function App() {
           : (page === 'Caja' || page === 'Inventario') && <div className={page === 'Caja' ? 'register' : undefined}>
           <section className={page === 'Caja' ? 'panel catalog register-catalog' : 'panel catalog'} aria-labelledby="product-catalog-title">
             <header className="catalog-heading">
-              <h2 id="product-catalog-title">{page === 'Caja' ? 'Catálogo de venta' : 'Catálogo de inventario'}</h2>
+              <h2 id="product-catalog-title">{page === 'Caja' ? 'Catálogo' : 'Catálogo de inventario'}</h2>
               {page === 'Caja' && catalogState === 'ready' && <small>{filtered.length} {filtered.length === 1 ? 'producto' : 'productos'}</small>}
             </header>
             <div className={page === 'Caja' ? 'register-tools' : 'inventory-tools'}>
@@ -703,14 +737,18 @@ function App() {
               </fieldset>}
               {!onCredit && <fieldset disabled={busy || attemptFailed}>
                 <legend>Medios de pago</legend>
-                {payments.length === 1 && <div className="tender-picker" role="group" aria-label="Método de pago">
-                  {Object.entries(methods).map(([key, text]) => {
-                    const method = key as Payment['method']
+                {payments.length === 1 && <div className="tender-picker" role="group" aria-label="Método de pago"
+                  data-method={payments[0].method}>
+                  <span className={glideTender ? 'tender-lens glide' : 'tender-lens'} aria-hidden="true" />
+                  {tenderOrder.map((method) => {
                     const Icon = paymentIcons[method]
                     return <button key={method} type="button" aria-pressed={payments[0].method === method}
-                      onClick={() => {
-                        if (payments[0].method !== method) updatePayment(0, { method, reference: '', cash_received: undefined })
-                      }}><Icon size={16} aria-hidden="true" />{text}</button>
+                      onClick={(event) => {
+                        if (payments[0].method !== method) {
+                          setGlideTender(event.detail > 0)
+                          updatePayment(0, { method, reference: '', cash_received: undefined })
+                        }
+                      }}><Icon size={16} aria-hidden="true" />{methods[method]}</button>
                   })}
                 </div>}
                 {payments.map((payment, index) => {
