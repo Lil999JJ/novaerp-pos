@@ -144,6 +144,7 @@ legend { padding: 0; margin-bottom: 6px; font-weight: 700; }
   .receipt, .return-document { width: 54mm; font-size: 10pt; color: #000; }
   .shift-report, .quote-document, .sales-report, .stock-report { color: #000; }
   .stock-report-print { display: block; }
-  .stock-report .table-wrap { overflow: visible; }
-  .stock-report tr { break-inside: avoid; }
+  .sales-report .table-wrap, .stock-report .table-wrap { overflow: visible; }
+  .sales-report th, .sales-report td { font-size: 9pt; padding: 6px 3px; }
+  .sales-report tr, .stock-report tr { break-inside: avoid; }
 }
