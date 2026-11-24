@@ -1,5 +1,5 @@
 .shell { min-height: 100vh; }
-.brand, .login-brand { display: flex; align-items: center; gap: 12px; font-weight: 750; font-size: 21px; letter-spacing: -.03em; }
+.brand { display: flex; align-items: center; gap: 12px; font-weight: 750; font-size: 21px; letter-spacing: -.03em; }
 .brand-mark { background: #b9e3cb; color: #123e34; width: 34px; height: 34px; border-radius: 8px; display: grid; place-items: center; font-size: 20px; font-weight: 800; }
 .sidebar nav { display: grid; gap: 5px; }
 .sidebar button { color: inherit; background: transparent; border-color: transparent; text-align: left; }
@@ -107,20 +107,13 @@ legend { padding: 0; margin-bottom: 6px; font-weight: 700; }
 .button-link { display: inline-flex; align-items: center; border: 1px solid #b9cac4; border-radius: 7px; color: #174039; font-weight: 650; min-height: 39px; padding: 7px 12px; text-decoration: none; }
 .button-link:hover { border-color: #408275; }
 .button-link:focus-visible { outline: 2px solid #218279; outline-offset: 3px; }
-.login { min-height: 100vh; display: grid; grid-template-columns: minmax(200px, 34vw) minmax(0, 1fr); }
-.login-brand { color: #eef7f3; background: #113431; align-items: flex-start; padding: 40px; }
-.login-form { align-self: center; justify-self: center; width: min(calc(100% - 32px), 360px); display: grid; gap: 16px; padding: 28px 0; }
-.login-form h1 + p { margin-top: -9px; margin-bottom: 10px; }
 @media (max-width: 900px) {
   .register { grid-template-columns: 1fr; }
 }
 @media (max-width: 640px) {
-  .login { display: block; }
   .workspace { padding-top: 22px; }
   .shift { align-items: start; flex-direction: column; }
   .form-grid { grid-template-columns: 1fr 1fr; }
-  .login-brand { padding: 20px; }
-  .login-form { margin-inline: auto; }
   .quote-line-form { grid-template-columns: minmax(0, 1fr) 86px; }
   .quote-line-form button { justify-self: start; }
   .purchase-line-form { grid-template-columns: repeat(2, minmax(0, 1fr)); }

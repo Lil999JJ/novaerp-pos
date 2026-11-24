@@ -19,6 +19,7 @@ import { ProductImport } from './ProductImport'
 import { UserManagement } from './UserManagement'
 import { PasswordRecoveryForm, type RecoveryLink } from './PasswordRecovery'
 import { AdminMfaSettings } from './AdminMfaSettings'
+import { AccessLayout, AccessPassword } from './AccessLayout'
 import { AuditLog } from './AuditLog'
 import { Payables } from './Payables'
 import { Receivables } from './Receivables'
@@ -517,43 +518,40 @@ function App() {
     setPayments([{ method: 'cash', amount: '', reference: '' }])
   }
 
-  if (recovery) return <PasswordRecoveryForm key={recovery.token} recovery={recovery} csrf={csrf} sessionError={error}
+  const appearance = { theme: registerTheme, onThemeChange: changeRegisterTheme }
+
+  if (recovery) return <PasswordRecoveryForm key={recovery.token} recovery={recovery} csrf={csrf} sessionError={error} appearance={appearance}
     onReturn={() => window.location.reload()} />
 
-  if (!user && session?.mfa_required) return <main className="login">
-    <div className="login-brand"><span className="brand-mark">N</span> NovaERP</div>
-    <form className="login-form" onSubmit={signIn}>
-      <h1>Verifica tu identidad</h1>
+  if (!user && session?.mfa_required) return <AccessLayout key="mfa-challenge" {...appearance}>
+    <form className="access-form" onSubmit={signIn} aria-busy={busy}>
+      <header><h1>Verifica tu identidad</h1><p>Usa tu app de autenticación o un código de respaldo.</p></header>
       <label>Código del autenticador o de respaldo<input name="code" required maxLength={32} autoComplete="one-time-code" /></label>
       {error && <p className="alert" role="alert">{error}</p>}
-      <button className="primary" disabled={busy}>Verificar</button>
+      <button className="primary" disabled={busy}>{busy ? 'Verificando…' : 'Verificar'}</button>
       <button type="button" disabled={busy} onClick={() => void perform(async () => {
         setSession(await api<Session>('mfa/cancel', csrf, {}))
       })}>Volver</button>
     </form>
-  </main>
+  </AccessLayout>
 
   if (!user) return (
-    <main className="login">
-      <div className="login-brand"><span className="brand-mark">N</span> NovaERP</div>
-      <form className="login-form" onSubmit={signIn}>
-        <h1>Inicia sesión</h1>
-        <p>Accede a tu espacio de trabajo.</p>
-        <label>Usuario<input name="username" autoComplete="username" required autoFocus /></label>
-        <label>Contraseña<input name="password" type="password" autoComplete="current-password" required /></label>
+    <AccessLayout key="sign-in" {...appearance}>
+      <form className="access-form" onSubmit={signIn} aria-busy={busy}>
+        <header><h1>Inicia sesión</h1><p>Ingresa tus credenciales para acceder a NovaERP.</p></header>
+        <label>Usuario<input name="username" autoComplete="username" autoCapitalize="none" spellCheck={false} required /></label>
+        <AccessPassword />
         {error && <p className="alert" role="alert">{error}</p>}
-        <button className="primary" disabled={busy || !session}>Entrar</button>
-        <p>Si olvidaste tu contraseña, solicita un enlace a Administración.</p>
+        <button className="primary" disabled={busy || !session}>{busy ? 'Entrando…' : session ? 'Entrar' : 'Conectando…'}</button>
+        <p className="access-help">Si olvidaste tu contraseña, solicita un enlace a Administración.</p>
         {!session && error && <button type="button" onClick={() => window.location.reload()}>Recargar</button>}
       </form>
-    </main>
+    </AccessLayout>
   )
 
-  if (user.mfa_setup_required && csrf) return <main className="login">
-    <div className="login-brand"><span className="brand-mark">N</span> NovaERP</div>
-    <section className="login-form">
-      <h1>Protege tu cuenta</h1>
-      <p>Configura la verificación en dos pasos para acceder a Administración y al resto del sistema.</p>
+  if (user.mfa_setup_required && csrf) return <AccessLayout key="mfa-setup" {...appearance}>
+    <section className="access-form">
+      <header><h1>Protege tu cuenta</h1><p>Configura la verificación en dos pasos para acceder al sistema.</p></header>
       {error && <p className="alert" role="alert">{error}</p>}
       <AdminMfaSettings csrf={csrf} enabled={false} onEnabled={() =>
         setSession((current) => current?.user
@@ -564,7 +562,7 @@ function App() {
         clearNotices()
       })}>Cerrar sesión</button>
     </section>
-  </main>
+  </AccessLayout>
 
   const modules: { title: string; items: { label: Page; icon: typeof Store; visible: boolean }[] }[] = [
     { title: 'Operación', items: [

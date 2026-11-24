@@ -39,7 +39,6 @@ a.button-link { color: #203f4d; border-color: #b9cad1; }
 .account-user span { display: grid; place-items: center; flex: 0 0 30px; width: 30px; height: 30px; border-radius: 50%; background: var(--app-accent-wash); color: var(--app-accent-strong); font-size: .75rem; font-weight: 700; }
 .account-user strong { padding: 0; min-width: 0; font-size: .875rem; overflow-wrap: anywhere; }
 .account button { display: grid; place-items: center; width: 44px; min-height: 44px; padding: 0; }
-.login-brand { background: var(--app-sidebar); color: #fff; }
 
 .register-workspace { --press-ease: cubic-bezier(.23, 1, .32, 1); padding-top: 26px; }
 .register-workspace .heading { margin-bottom: 14px; }

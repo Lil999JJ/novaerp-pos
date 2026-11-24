@@ -111,4 +111,5 @@ class InvoiceDraftTests(TestCase):
         self.assertEqual(headers["x-goog-api-key"], "mock-credential")
         self.assertIn(b"inlineData", payload)
         self.assertNotIn(b"mock-credential", payload)
+        self.assertEqual(json.loads(payload)["generationConfig"]["thinkingConfig"], {"thinkingLevel": "minimal"})
         connection.close.assert_called_once()

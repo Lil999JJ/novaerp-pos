@@ -49,23 +49,12 @@ dialog.floating-form {
 .floating-checkout-actions p { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 6px; margin: 0; }
 .floating-checkout-actions strong { font-size: 1.18rem; }
 
-.login .login-form {
-  box-sizing: border-box;
-  width: min(calc(100% - 32px), 420px);
-  padding: clamp(20px, 4vw, 34px);
-  border: 1px solid var(--app-line, #c9d6dc);
-  border-radius: 16px;
-  background: #fff;
-  box-shadow: 0 16px 44px #0b181d12;
-}
-
 @media screen {
   .module-enter { animation: module-enter 200ms ease-out both; }
   .floating-form[open] { animation: floating-enter 200ms cubic-bezier(.2,.75,.25,1) both; }
   .floating-form[open]::backdrop { animation: floating-shade 180ms ease-out both; }
   .floating-form[open][data-closing] { animation: floating-exit 140ms ease-in both; }
   .floating-form[open][data-closing]::backdrop { animation: floating-shade 140ms ease-in reverse both; }
-  .login-form { animation: floating-enter 200ms cubic-bezier(.2,.75,.25,1) both; }
 }
 
 @keyframes module-enter {
@@ -82,9 +71,8 @@ dialog.floating-form {
 @media (max-width: 600px) {
   dialog.floating-form { width: calc(100% - 20px); max-height: calc(100dvh - 28px); }
   .floating-form .finance-filters { grid-template-columns: minmax(0, 1fr); }
-  .login .login-form { margin: 20px auto; }
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .module-enter, .floating-form[open], .floating-form[open]::backdrop, .login-form { animation: none; }
+  .module-enter, .floating-form[open], .floating-form[open]::backdrop { animation: none; }
 }

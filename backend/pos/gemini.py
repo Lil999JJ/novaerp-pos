@@ -1,5 +1,6 @@
 import http.client
 import json
+import logging
 import re
 
 from django.conf import settings
@@ -8,6 +9,7 @@ from .rate_limits import allow
 
 MAX_RESPONSE = 256 * 1024
 TEXT_TYPE = {"type": "string"}
+logger = logging.getLogger(__name__)
 
 
 class ExtractionError(Exception):
@@ -20,10 +22,14 @@ def structured_extract(parts, schema, *, max_tokens):
     model = settings.NOVAERP_GEMINI_MODEL
     if not re.fullmatch(r"gemini-[a-z0-9][a-z0-9.-]{0,62}", model):
         raise ExtractionError("La lectura automática no está disponible en este momento.", 503)
+    generation = {
+        "responseMimeType": "application/json", "responseJsonSchema": schema, "maxOutputTokens": max_tokens,
+    }
+    if model == "gemini-3.5-flash":
+        generation["thinkingConfig"] = {"thinkingLevel": "minimal"}
     payload = json.dumps({
         "contents": [{"parts": parts}],
-        "generationConfig": {"responseMimeType": "application/json", "responseJsonSchema": schema,
-                             "maxOutputTokens": max_tokens},
+        "generationConfig": generation,
     }).encode("utf-8")
     connection = http.client.HTTPSConnection("generativelanguage.googleapis.com", timeout=35)
     try:
@@ -31,6 +37,8 @@ def structured_extract(parts, schema, *, max_tokens):
             "Content-Type": "application/json", "x-goog-api-key": settings.GEMINI_API_KEY,
         })
         response = connection.getresponse()
+        if response.status != 200:
+            logger.warning("AI provider returned HTTP %s for %s", response.status, model)
         if response.status == 429:
             raise ExtractionError("Se alcanzó el límite de lecturas. Intenta más tarde.", 429)
         if response.status in (401, 403):
@@ -46,6 +54,7 @@ def structured_extract(parts, schema, *, max_tokens):
         parts = candidate["content"]["parts"]
         return json.loads("".join(part.get("text", "") for part in parts if not part.get("thought")))
     except (TimeoutError, OSError, http.client.HTTPException) as exc:
+        logger.warning("AI provider connection failed for %s (%s)", model, type(exc).__name__)
         raise ExtractionError("No se pudo completar la lectura. Intenta más tarde.") from exc
     except (ValueError, TypeError, KeyError, IndexError, AttributeError) as exc:
         raise ExtractionError("No se pudo generar un borrador válido.") from exc
