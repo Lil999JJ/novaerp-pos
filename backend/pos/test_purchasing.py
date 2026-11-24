@@ -82,6 +82,36 @@ class PurchasingTests(TestCase):
         self.assertEqual(self.receive(order_id, 1).status_code, 403)
         self.assertFalse(PurchaseReceipt.objects.exists())
 
+    def test_invoice_reference_is_unique_per_supplier_and_can_be_added_after_receipt(self):
+        self.grant("view_supplier", "add_purchaseorder", "view_purchaseorder", "add_purchasereceipt")
+        payload = {"supplier_id": self.supplier.pk,
+                   "items": [{"product": self.product.pk, "quantity": 1, "unit_cost": "40.25"}]}
+        first = self.post("/api/purchases/", {**payload, "supplier_invoice_number": "  ｆ-001  "})
+        self.assertEqual(first.status_code, 201, first.json())
+        first_id = first.json()["id"]
+        self.assertEqual(self.client.get(f"/api/purchases/{first_id}/").json()["order"]["supplier_invoice_number"], "F-001")
+        self.assertEqual(self.post("/api/purchases/", {**payload, "supplier_invoice_number": "f-001"}).status_code, 409)
+        other = Supplier.objects.create(name="Otro proveedor")
+        self.assertEqual(self.post("/api/purchases/", {**payload, "supplier_id": other.pk,
+                                                       "supplier_invoice_number": "F-001"}).status_code, 201)
+
+        target = self.create_order(1)
+        another = self.create_order(1)
+        self.assertEqual(self.receive(target, 1).status_code, 201)
+        path = f"/api/purchases/{target}/invoice/"
+        self.assertEqual(self.post(path, {"supplier_invoice_number": "F-001"}).status_code, 409)
+        self.assertEqual(PurchaseOrder.objects.get(pk=target).supplier_invoice_number, "")
+        for submitted in ("F-002", "f-002"):
+            attached = self.post(path, {"supplier_invoice_number": submitted})
+            self.assertEqual(attached.json(), {"supplier_invoice_number": "F-002"})
+        self.assertEqual(self.post(path, {"supplier_invoice_number": "F-003"}).status_code, 409)
+        self.assertEqual(self.post(f"/api/purchases/{another}/invoice/", {"supplier_invoice_number": "F-002"}).status_code, 409)
+        self.assertEqual(PurchaseOrder.objects.count(), 4)
+        details = self.client.get(f"/api/purchases/{target}/").json()["order"]
+        self.assertEqual((details["supplier_invoice_number"], details["status"]), ("F-002", "received"))
+        self.assertEqual(PurchaseReceipt.objects.count(), 1)
+        self.assertEqual(StockMovement.objects.count(), 1)
+
     def test_supplier_document_is_normalized_and_duplicates_are_rejected(self):
         self.grant("view_supplier", "add_supplier", "change_supplier")
         data = {"name": "Proveedor de prueba", "document": "101-23456-7", "email": "proveedor@example.com"}

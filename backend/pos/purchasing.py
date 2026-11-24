@@ -1,6 +1,7 @@
 import hashlib
 import json
 import re
+import unicodedata
 from uuid import UUID
 
 from django.db import IntegrityError, transaction
@@ -11,8 +12,17 @@ from .models import Product, PurchaseOrder, PurchaseOrderLine, PurchaseReceipt, 
 from .views import CONTACT_FIELDS, body, endpoint, error, item_quantities, money, object_id, save_contact, string
 
 
-ORDER_FIELDS = ("id", "supplier_name", "created_at", "status", "total")
+ORDER_FIELDS = ("id", "supplier_name", "supplier_invoice_number", "created_at", "status", "total")
 DOCUMENT_CONFLICT = "Ya existe un proveedor con ese documento."
+INVOICE_CONFLICT = "Esa factura ya está asociada a una orden de este proveedor."
+
+
+def invoice_reference(value):
+    value = string(value, 80)
+    normalized = " ".join(unicodedata.normalize("NFKC", value).upper().split())
+    if len(normalized) > 80 or any(unicodedata.category(character).startswith("C") for character in normalized):
+        raise ValueError("Número de factura inválido.")
+    return normalized
 
 
 @endpoint("GET", "POST")
@@ -54,6 +64,7 @@ def orders(request):
     if not request.user.has_perms(("pos.add_purchaseorder", "pos.view_supplier")):
         return error("No tienes permiso para emitir órdenes.", 403)
     data = body(request)
+    invoice = invoice_reference(data.get("supplier_invoice_number", ""))
     supplier = Supplier.objects.filter(pk=object_id(data["supplier_id"])).first()
     if supplier is None:
         return error("No encontramos el proveedor.", 404)
@@ -65,18 +76,48 @@ def orders(request):
     if len(products) != len(quantities):
         return error("Hay productos que ya no están disponibles.", 409)
     total = money(sum(costs[pid] * count for pid, count in quantities.items()))
-    with transaction.atomic():
-        order = PurchaseOrder.objects.create(
-            supplier=supplier, supplier_name=supplier.name, created_by=request.user, total=total,
-        )
-        PurchaseOrderLine.objects.bulk_create([
-            PurchaseOrderLine(
-                order=order, product=product, name=product.name,
-                quantity=quantities[product.pk], unit_cost=costs[product.pk],
+    try:
+        with transaction.atomic():
+            order = PurchaseOrder.objects.create(
+                supplier=supplier, supplier_name=supplier.name, created_by=request.user, total=total,
+                supplier_invoice_number=invoice,
             )
-            for product in products
-        ])
+            PurchaseOrderLine.objects.bulk_create([
+                PurchaseOrderLine(
+                    order=order, product=product, name=product.name,
+                    quantity=quantities[product.pk], unit_cost=costs[product.pk],
+                )
+                for product in products
+            ])
+    except IntegrityError:
+        if invoice and PurchaseOrder.objects.filter(supplier=supplier, supplier_invoice_number=invoice).exists():
+            return error(INVOICE_CONFLICT, 409)
+        raise
     return JsonResponse({"id": order.pk}, status=201)
+
+
+@endpoint("POST")
+def attach_invoice(request, order_id):
+    if not request.user.has_perms(("pos.add_purchaseorder", "pos.view_supplier")):
+        return error("No tienes permiso para asociar facturas a órdenes.", 403)
+    invoice = invoice_reference(body(request)["supplier_invoice_number"])
+    if not invoice:
+        return error("Escribe el número de factura del proveedor.")
+    try:
+        with transaction.atomic():
+            order = PurchaseOrder.objects.select_for_update().filter(pk=order_id).first()
+            if order is None:
+                return error("No encontramos la orden.", 404)
+            if order.supplier_invoice_number and order.supplier_invoice_number != invoice:
+                return error("Esta orden ya tiene una factura asociada.", 409)
+            if not order.supplier_invoice_number:
+                order.supplier_invoice_number = invoice
+                order.save(update_fields=["supplier_invoice_number"])
+    except IntegrityError:
+        if PurchaseOrder.objects.filter(supplier_id=order.supplier_id, supplier_invoice_number=invoice).exists():
+            return error(INVOICE_CONFLICT, 409)
+        raise
+    return JsonResponse({"supplier_invoice_number": invoice})
 
 
 @endpoint("GET")

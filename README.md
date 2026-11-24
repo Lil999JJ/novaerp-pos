@@ -120,7 +120,12 @@ hasta 5 MB y pasar los campos leídos al formulario de una nueva orden. El usuar
 revisa proveedor, productos, cantidades y costos antes de guardar. Django envía el
 documento a Google Gemini cuando el usuario pulsa **Analizar con Gemini**.
 
-Configura `GEMINI_API_KEY` solo en el entorno de Django. `NOVAERP_GEMINI_MODEL`
+La orden admite un número de factura opcional, que se precarga desde el borrador
+o se vincula después con **Asociar factura**. Un mismo proveedor puede registrar
+cada número una sola vez. El número queda visible en el listado y el detalle.
+
+Puedes configurar `GEMINI_API_KEY` en el entorno de Django al desplegar o al
+probar localmente. `NOVAERP_GEMINI_MODEL`
 permite elegir otro modelo compatible. Para pruebas del plan gratuito, usa
 documentos ficticios o anonimizados y consulta las condiciones de tratamiento de
 datos de Google antes de usar documentos reales.

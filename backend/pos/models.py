@@ -267,10 +267,17 @@ class PurchaseOrder(models.Model):
 
     supplier = models.ForeignKey(Supplier, on_delete=models.PROTECT)
     supplier_name = models.CharField(max_length=140)
+    supplier_invoice_number = models.CharField(max_length=80, blank=True, default="")
     created_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT)
     created_at = models.DateTimeField(auto_now_add=True)
     status = models.CharField(max_length=12, choices=Status.choices, default=Status.OPEN)
     total = models.DecimalField(max_digits=12, decimal_places=2)
+
+    class Meta:
+        constraints = [models.UniqueConstraint(
+            fields=["supplier", "supplier_invoice_number"], condition=~Q(supplier_invoice_number=""),
+            name="unique_invoice_number_per_supplier",
+        )]
 
 
 class PurchaseOrderLine(models.Model):

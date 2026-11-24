@@ -13,7 +13,7 @@ const kinds = { opening: 'Saldo inicial', sale: 'Venta', receipt: 'Recepción de
 
 type ProductOption = { id: number; name: string; sku: string; barcode?: string | null }
 type OrderSummary = {
-  id: number; supplier_name: string; created_at: string; status: keyof typeof states; total: string
+  id: number; supplier_name: string; supplier_invoice_number: string; created_at: string; status: keyof typeof states; total: string
 }
 type OrderLine = { product_id: number; name: string; quantity: number; received: number; unit_cost: string }
 type PurchaseOrder = OrderSummary & {
@@ -48,6 +48,8 @@ export function PurchasesPage({ csrf, products, canCreate, canReceive, onStockCh
   const [form, setForm] = useState(false)
   const [showDraft, setShowDraft] = useState(false)
   const [draftLines, setDraftLines] = useState<Record<number, InvoiceLine>>({})
+  const [draftInvoiceNumber, setDraftInvoiceNumber] = useState('')
+  const [showInvoiceForm, setShowInvoiceForm] = useState(false)
   const [supplier, setSupplier] = useState<Customer | null>(null)
   const [rows, setRows] = useState([0])
   const [busy, setBusy] = useState(false)
@@ -77,6 +79,7 @@ export function PurchasesPage({ csrf, products, canCreate, canReceive, onStockCh
     void act(async () => {
       setOrder((await orderDetails(id)).order)
       setReceiving(false)
+      setShowInvoiceForm(false)
       setUncertainReceipt(undefined)
     })
   }
@@ -88,6 +91,7 @@ export function PurchasesPage({ csrf, products, canCreate, canReceive, onStockCh
     setDraftLines(Object.fromEntries(lines))
     setRows(lines.map(([id]) => id))
     setSupplier(draft.supplier ? { ...draft.supplier, email: '', phone: '' } : null)
+    setDraftInvoiceNumber(draft.invoice_number)
     setOrder(undefined)
     setShowDraft(false)
     setForm(true)
@@ -106,12 +110,27 @@ export function PurchasesPage({ csrf, products, canCreate, canReceive, onStockCh
       return
     }
     void act(async () => {
-      const { id } = await api<{ id: number }>('purchases/', csrf, { supplier_id: supplier.id, items })
+      const { id } = await api<{ id: number }>('purchases/', csrf, {
+        supplier_id: supplier.id, supplier_invoice_number: data.get('invoice'), items,
+      })
       setForm(false)
       setNotice('Orden de compra registrada.')
       const [detail, list] = await Promise.all([orderDetails(id), orderList()])
       setOrder(detail.order)
       setOrders(list.orders)
+    })
+  }
+
+  function attachInvoice(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    if (!order || busy) return
+    const invoice = new FormData(event.currentTarget).get('invoice')
+    void act(async () => {
+      const result = await api<{ supplier_invoice_number: string }>(`purchases/${order.id}/invoice/`, csrf, { supplier_invoice_number: invoice })
+      setOrder({ ...order, ...result })
+      setOrders((current) => current?.map((item) => item.id === order.id ? { ...item, ...result } : item))
+      setShowInvoiceForm(false)
+      setNotice('Factura asociada a la orden.')
     })
   }
 
@@ -153,6 +172,9 @@ export function PurchasesPage({ csrf, products, canCreate, canReceive, onStockCh
       {form && <form className="panel" onSubmit={createOrder}>
         <h2>Nueva orden de compra</h2>
         <div className="purchase-supplier"><CustomerPicker directory="suppliers" customer={supplier} onSelect={setSupplier} /></div>
+        <div className="purchase-supplier">
+          <label>Número de factura del proveedor (opcional)<input name="invoice" maxLength={80} defaultValue={draftInvoiceNumber} /></label>
+        </div>
         {rows.map((row) => {
           const suggested = draftLines[row]
           const matches = suggested?.code ? products.filter((value) => value.sku === suggested.code || value.barcode === suggested.code) : []
@@ -184,14 +206,16 @@ export function PurchasesPage({ csrf, products, canCreate, canReceive, onStockCh
               Borrador con IA
             </button>
             <button className="primary" disabled={busy || receiving} onClick={() => {
-              setOrder(undefined); setSupplier(null); setRows([0]); setDraftLines({}); setForm(true); setError(''); setNotice('')
+              setOrder(undefined); setSupplier(null); setRows([0]); setDraftLines({}); setDraftInvoiceNumber('')
+              setForm(true); setError(''); setNotice('')
             }}>Nueva orden</button>
           </div>}
         </div>
         {orders?.length ? <div className="table-wrap"><table>
-          <thead><tr><th>Orden</th><th>Proveedor</th><th>Fecha</th><th>Estado</th><th className="number">Costo</th><th aria-label="Acciones" /></tr></thead>
+          <thead><tr><th>Orden</th><th>Proveedor</th><th>Factura del proveedor</th><th>Fecha</th><th>Estado</th>
+            <th className="number">Costo</th><th aria-label="Acciones" /></tr></thead>
           <tbody>{orders.map((item) => <tr key={item.id}>
-            <td>#{item.id}</td><td>{item.supplier_name}</td><td>{formatDate(item.created_at)}</td>
+            <td>#{item.id}</td><td>{item.supplier_name}</td><td>{item.supplier_invoice_number || '—'}</td><td>{formatDate(item.created_at)}</td>
             <td>{states[item.status]}</td><td className="number">{formatMoney(item.total)}</td>
             <td><button disabled={busy || receiving || form} aria-label={'Ver orden ' + item.id} onClick={() => showOrder(item.id)}>Ver</button></td>
           </tr>)}</tbody>
@@ -199,11 +223,22 @@ export function PurchasesPage({ csrf, products, canCreate, canReceive, onStockCh
       </section>
       {order && <section className="panel">
         <div className="section-actions">
-          <div><h2 ref={orderHeading} tabIndex={-1}>Orden #{order.id}</h2><p>{order.supplier_name} · {states[order.status]}</p></div>
-          {canReceive && !receiving && order.status !== 'received' && (
-            <button className="primary" disabled={busy} onClick={() => setReceiving(true)}>Recibir mercancía</button>
-          )}
+          <div><h2 ref={orderHeading} tabIndex={-1}>Orden #{order.id}</h2><p>{order.supplier_name} · {states[order.status]}</p>
+            {order.supplier_invoice_number && <p>Factura {order.supplier_invoice_number}</p>}
+          </div>
+          <div className="document-actions">
+            {canCreate && !receiving && !showInvoiceForm && !order.supplier_invoice_number &&
+              <button type="button" disabled={busy} onClick={() => setShowInvoiceForm(true)}>Asociar factura</button>}
+            {canReceive && !receiving && !showInvoiceForm && order.status !== 'received' && (
+              <button className="primary" disabled={busy} onClick={() => setReceiving(true)}>Recibir mercancía</button>
+            )}
+          </div>
         </div>
+        {showInvoiceForm && <form className="finance-filters" onSubmit={attachInvoice}>
+          <label>Número de factura del proveedor<input name="invoice" maxLength={80} required /></label>
+          <button className="primary" disabled={busy}>Guardar factura</button>
+          <button type="button" disabled={busy} onClick={() => setShowInvoiceForm(false)}>Cancelar</button>
+        </form>}
         <form onSubmit={receive} key={order.id + ':' + order.lines.map((line) => line.received).join(':')}>
           <div className="table-wrap"><table>
             <thead><tr><th>Producto</th><th className="number">Pedido</th><th className="number">Recibido</th>

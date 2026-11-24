@@ -36,6 +36,7 @@ urlpatterns = [
     path("api/purchases/", purchasing.orders),
     path("api/purchases/invoice-draft/", invoice_draft.invoice_draft),
     path("api/purchases/<int:order_id>/", purchasing.order_detail),
+    path("api/purchases/<int:order_id>/invoice/", purchasing.attach_invoice),
     path("api/purchases/<int:order_id>/receive/", purchasing.receive_order),
     path("api/products/<int:product_id>/movements/", inventory.stock_movements),
     path("api/products/<int:product_id>/counts/", inventory.stock_counts),
