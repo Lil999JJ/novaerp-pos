@@ -693,10 +693,6 @@ function App() {
             {user.view_customers && hasItems && !checkoutQuote && <fieldset className="basket-customer" disabled={busy || attemptFailed}>
               <CustomerPicker customer={saleCustomer} onSelect={setSaleCustomer} optional />
             </fieldset>}
-            {hasItems && <dl className="basket-totals"><div><dt>Subtotal</dt><dd>{formatAmount(checkoutQuote?.subtotal ?? String(subtotal / 100))}</dd></div>
-              <div><dt>ITBIS</dt><dd>{formatAmount(checkoutQuote?.tax ?? String(taxes / 100))}</dd></div>
-              <div className="total"><dt>Total</dt><dd>{currency.format(total)}</dd></div>
-            </dl>}
             {hasItems && <form id="register-payment" onSubmit={registerSale}>
               {user.sell_on_credit && <fieldset className="credit-option" disabled={busy || attemptFailed}>
                 <label className="credit-toggle"><input type="checkbox" className="check-input" checked={onCredit} onChange={(event) => setOnCredit(event.target.checked)} /> Vender a crédito</label>
@@ -735,7 +731,7 @@ function App() {
                           <label>Efectivo recibido<input type="number" inputMode="decimal" min={Math.max(applied, 0.01).toFixed(2)}
                             max="9999999999.99" step="0.01" value={payment.cash_received ?? ''}
                             placeholder="Opcional" onChange={(event) => updatePayment(index, { cash_received: event.target.value })} /></label>
-                          {payment.cash_received && <p className="cash-change" aria-live="polite">
+                          {payment.cash_received && <p className={change < 0 ? 'cash-change cash-short' : 'cash-change'} aria-live="polite">
                             {change >= 0 ? 'Cambio ' : 'Faltan '}<strong>{currency.format(Math.abs(change) / 100)}</strong>
                           </p>}
                         </>
@@ -755,6 +751,11 @@ function App() {
             </form>}
             </div>
             {hasItems && <footer className="basket-footer">
+              <dl className="basket-totals">
+                <div><dt>Subtotal</dt><dd>{formatAmount(checkoutQuote?.subtotal ?? String(subtotal / 100))}</dd></div>
+                <div><dt>ITBIS</dt><dd>{formatAmount(checkoutQuote?.tax ?? String(taxes / 100))}</dd></div>
+                <div className="total"><dt>{onCredit ? 'Total a crédito' : 'Total a cobrar'}</dt><dd>{currency.format(total)}</dd></div>
+              </dl>
               <button className="primary charge" form="register-payment" type="submit"
                 disabled={busy || !shift || (onCredit && !saleCustomer && !checkoutQuote)}>
                 <CreditCard size={18} aria-hidden="true" />{attemptFailed ? 'Reintentar la misma venta' : onCredit ? 'Registrar venta a crédito' : 'Registrar cobro'}
