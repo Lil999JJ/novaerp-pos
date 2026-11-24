@@ -1,11 +1,15 @@
 from django.urls import path
 
-from pos import accounts, finance, inventory, product_import, purchasing, returns, views
+from pos import accounts, finance, inventory, mfa_endpoints, product_import, purchasing, returns, views
 
 urlpatterns = [
     path("api/session/", views.session),
     path("api/login/", views.sign_in),
     path("api/logout/", views.sign_out),
+    path("api/mfa/setup/", mfa_endpoints.start_setup),
+    path("api/mfa/enable/", mfa_endpoints.finish_setup),
+    path("api/mfa/verify/", mfa_endpoints.verify_login),
+    path("api/mfa/cancel/", mfa_endpoints.cancel_login),
     path("api/admin/users/", accounts.users),
     path("api/admin/users/<int:user_id>/roles/", accounts.change_roles),
     path("api/admin/users/<int:user_id>/access/", accounts.change_access),

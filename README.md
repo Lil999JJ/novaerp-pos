@@ -92,6 +92,21 @@ Para recuperar una contraseña, Administración verifica la identidad y usa
 entrega directamente a la persona. Generar otro enlace invalida el anterior.
 Al guardarse la nueva contraseña, se cierran las sesiones previas de esa cuenta.
 
+Cada cuenta administradora puede activar MFA en **Administración → Mi seguridad**
+con una app autenticadora. Durante la activación se muestran seis códigos de
+respaldo de un solo uso. Guarda esos códigos antes de cerrar la pantalla. La
+activación revoca las otras sesiones de esa cuenta. En el siguiente inicio de
+sesión se pedirá un código del autenticador o uno de respaldo.
+
+En producción, define `NOVAERP_MFA_KEY` en el entorno de Django con una clave
+Fernet. El entorno local de desarrollo admite una clave derivada de su secreto
+de Django. Conserva la clave asociada a los datos al restaurar una copia.
+
+Si se pierde el autenticador, un operador de confianza del servidor puede
+ejecutar `manage.py reset_admin_mfa USUARIO --confirm` después de verificar la
+identidad. El comando revoca las sesiones y permite volver a activar MFA con
+otro autenticador.
+
 ## Despliegue
 
 La arquitectura prevista usa Cloudflare Pages para React, Render para Django

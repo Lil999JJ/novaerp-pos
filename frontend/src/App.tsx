@@ -16,13 +16,14 @@ import { InventoryReport } from './InventoryReport'
 import { ProductImport } from './ProductImport'
 import { UserManagement } from './UserManagement'
 import { PasswordRecoveryForm, type RecoveryLink } from './PasswordRecovery'
+import { AdminMfaSettings } from './AdminMfaSettings'
 import { ShiftClosingDocument, ShiftClosingsPage, type Shift } from './ShiftClosings'
 import { cashDirections, methods } from './payments'
 import './App.css'
 import './Register.css'
 
 type User = {
-  name: string; manage_users: boolean; manage_inventory: boolean; change_products: boolean; sell: boolean; view_sales: boolean; view_shift_closings: boolean
+  name: string; manage_users: boolean; mfa_enabled: boolean; manage_inventory: boolean; change_products: boolean; sell: boolean; view_sales: boolean; view_shift_closings: boolean
   view_customers: boolean; add_customer: boolean; change_customer: boolean
   view_quotes: boolean; add_quote: boolean
   view_suppliers: boolean; add_supplier: boolean; change_supplier: boolean
@@ -31,7 +32,7 @@ type User = {
   view_stock_counts: boolean; add_stock_count: boolean; review_stock_count: boolean
   return_sales: boolean
 }
-type Session = { user: User | null; csrf: string }
+type Session = { user: User | null; csrf: string; mfa_required?: boolean }
 type Product = { id: number; sku: string; name: string; barcode: string | null; price: string; tax_rate: string; stock: number; active: boolean }
 type ShiftStatus = { shift: Shift | null; last_closed: Shift | null }
 type CashMovementRequest = { shift_id: number; reference: string; direction: string; amount: string; reason: string }
@@ -45,7 +46,7 @@ type Receipt = SaleSummary & {
     pending: boolean; voided: boolean; cash_received: string | null; cash_change: string | null
   })[]
 }
-type Page = 'Caja' | 'Inventario' | 'Ventas' | 'Clientes' | 'Cotizaciones' | 'Compras' | 'Proveedores' | 'Conciliación' | 'Reportes' | 'Cierres de caja' | 'Reporte de inventario' | 'Usuarios'
+type Page = 'Caja' | 'Inventario' | 'Ventas' | 'Clientes' | 'Cotizaciones' | 'Compras' | 'Proveedores' | 'Conciliación' | 'Reportes' | 'Cierres de caja' | 'Reporte de inventario' | 'Usuarios' | 'Mi seguridad'
 type Checkout = {
   reference: string; payments: Payment[]; quote_id?: number; customer_id?: number
   items?: { product: number; quantity: number }[]
@@ -183,7 +184,7 @@ function App() {
     event.preventDefault()
     const data = Object.fromEntries(new FormData(event.currentTarget))
     void perform(async () => {
-      const result = await api<Session>('login', csrf, data)
+      const result = await api<Session>(session?.mfa_required ? 'mfa/verify' : 'login', csrf, data)
       setPage(result.user?.sell ? 'Caja' : 'Inventario')
       setSession(result)
     })
@@ -394,6 +395,19 @@ function App() {
   if (recovery) return <PasswordRecoveryForm key={recovery.token} recovery={recovery} csrf={csrf} sessionError={error}
     onReturn={() => window.location.reload()} />
 
+  if (!user && session?.mfa_required) return <main className="login">
+    <div className="login-brand"><span className="brand-mark">N</span> NovaERP</div>
+    <form className="login-form" onSubmit={signIn}>
+      <h1>Verifica tu identidad</h1>
+      <label>Código del autenticador o de respaldo<input name="code" required maxLength={32} autoComplete="one-time-code" /></label>
+      {error && <p className="alert" role="alert">{error}</p>}
+      <button className="primary" disabled={busy}>Verificar</button>
+      <button type="button" disabled={busy} onClick={() => void perform(async () => {
+        setSession(await api<Session>('mfa/cancel', csrf, {}))
+      })}>Volver</button>
+    </form>
+  </main>
+
   if (!user) return (
     <main className="login">
       <div className="login-brand"><span className="brand-mark">N</span> NovaERP</div>
@@ -428,7 +442,10 @@ function App() {
       { label: 'Cierres de caja', icon: Wallet, visible: user.view_shift_closings },
       { label: 'Reportes', icon: ChartNoAxesCombined, visible: user.view_sales },
     ] },
-    { title: 'Administración', items: [{ label: 'Usuarios', icon: UsersRound, visible: user.manage_users }] },
+    { title: 'Administración', items: [
+      { label: 'Usuarios', icon: UsersRound, visible: user.manage_users },
+      { label: 'Mi seguridad', icon: Landmark, visible: user.manage_users },
+    ] },
   ]
   const initials = user.name.trim().split(/\s+/).slice(0, 2).map((part) => part.charAt(0)).join('').toUpperCase()
   const editingProduct = productForm === 'new' ? undefined : productForm
@@ -557,6 +574,9 @@ function App() {
         {page === 'Reportes' && <SalesReportPage />}
         {page === 'Reporte de inventario' && user.view_movements && <InventoryReport />}
         {page === 'Usuarios' && user.manage_users && csrf && <UserManagement csrf={csrf} />}
+        {page === 'Mi seguridad' && user.manage_users && csrf && <AdminMfaSettings csrf={csrf} enabled={user.mfa_enabled}
+          onEnabled={() => setSession((current) => current?.user
+            ? { ...current, user: { ...current.user, mfa_enabled: true } } : current)} />}
         {page === 'Cotizaciones' && <QuotesPage csrf={csrf} products={activeProducts}
           canAdd={user.add_quote && user.view_customers} canSell={user.sell && !hasItems && !attemptFailed && !busy}
           onConvert={loadQuote} />}

@@ -19,7 +19,8 @@ from django.http import JsonResponse
 from django.middleware.csrf import get_token
 from django.utils import timezone
 
-from .models import CashMovement, Customer, Payment, Product, Quote, QuoteLine, ReturnPayment, Sale, SaleLine, Shift, StockMovement
+from .mfa import LOGIN_CHALLENGE, pending_stage, stage_expiry
+from .models import AdministratorMFA, CashMovement, Customer, Payment, Product, Quote, QuoteLine, ReturnPayment, Sale, SaleLine, Shift, StockMovement
 from .session_access import SESSION_VERSION_KEY, session_version
 
 CENT = Decimal("0.01")
@@ -91,6 +92,7 @@ def user_data(user):
     return {
         "name": user.get_full_name() or user.get_username(),
         "manage_users": user.is_superuser,
+        "mfa_enabled": user.is_superuser and AdministratorMFA.objects.filter(user=user).exists(),
         "manage_inventory": user.has_perm("pos.add_product"),
         "change_products": user.has_perm("pos.change_product"),
         "sell": user.has_perm("pos.add_sale"),
@@ -119,11 +121,15 @@ def user_data(user):
 
 @endpoint("GET", public=True)
 def session(request):
-    return JsonResponse({"user": user_data(request.user), "csrf": get_token(request)})
+    payload = {"user": user_data(request.user), "csrf": get_token(request)}
+    if not request.user.is_authenticated and pending_stage(request, LOGIN_CHALLENGE):
+        payload["mfa_required"] = True
+    return JsonResponse(payload)
 
 
 @endpoint("POST", public=True)
 def sign_in(request):
+    request.session.pop(LOGIN_CHALLENGE, None)
     data = body(request)
     username = string(data["username"], 150)
     password = string_password(data["password"])
@@ -145,8 +151,16 @@ def sign_in(request):
         current = User.objects.select_for_update().filter(pk=user.pk, is_active=True, password=user.password).first()
         if current is None:
             return error("Usuario o contraseña incorrectos.", 401)
+        version = session_version(current.pk)
+        if AdministratorMFA.objects.filter(user=current).exists():
+            logout(request)
+            request.session[LOGIN_CHALLENGE] = {
+                "user": current.pk, "backend": user.backend, "auth_hash": current.get_session_auth_hash(),
+                "version": version, "expires": stage_expiry(), "throttle_key": key,
+            }
+            return JsonResponse({"user": None, "csrf": get_token(request), "mfa_required": True})
         login(request, current, backend=user.backend)
-        request.session[SESSION_VERSION_KEY] = session_version(current.pk)
+        request.session[SESSION_VERSION_KEY] = version
     cache.delete(key)
     return JsonResponse({"user": user_data(current), "csrf": get_token(request)})
 

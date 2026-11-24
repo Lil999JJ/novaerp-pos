@@ -14,6 +14,15 @@ class PasswordRecovery(models.Model):
     expires_at = models.DateTimeField()
 
 
+class AdministratorMFA(models.Model):
+    user = models.OneToOneField(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, primary_key=True)
+    encrypted_secret = models.BinaryField()
+    last_step = models.BigIntegerField()
+    backup_digests = models.JSONField(default=list)
+    failed_attempts = models.PositiveSmallIntegerField(default=0)
+    locked_until = models.DateTimeField(null=True)
+
+
 class Product(models.Model):
     sku = models.CharField(max_length=48, unique=True)
     name = models.CharField(max_length=140)

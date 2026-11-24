@@ -5,6 +5,7 @@ import dj_database_url
 
 BASE_DIR = Path(__file__).resolve().parent
 DEBUG = os.getenv("DJANGO_DEBUG") == "1"
+NOVAERP_MFA_KEY = os.getenv("NOVAERP_MFA_KEY", "")
 SECRET_KEY = os.getenv("DJANGO_SECRET_KEY") or (
     "django-insecure-local-development-only" if DEBUG else ""
 )
