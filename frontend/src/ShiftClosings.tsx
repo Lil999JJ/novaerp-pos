@@ -1,9 +1,10 @@
-import { useToast } from './toast-context'
-import { ChevronRight, Printer } from 'lucide-react'
+import { ChevronRight } from 'lucide-react'
 import { FloatingFilters } from './FloatingForm'
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { api, message } from './api'
 import { cashDirections, methods } from './payments'
+import { PdfButton } from './PdfButton'
+import type { Printable } from './print-pdf'
 
 type CashMovement = { id: number; direction: keyof typeof cashDirections; amount: string; reason: string; created_at: string }
 
@@ -31,11 +32,33 @@ const time = (value: string | null) => value ? date.format(new Date(value)) : '�
 export function ShiftClosingDocument({ closing, cashier, onClose }: {
   closing: Shift; cashier?: string; onClose?: () => void
 }) {
-  const { notify } = useToast()
   const heading = useRef<HTMLHeadingElement>(null)
   const fromHistory = Boolean(onClose)
   const difference = closing.difference === null ? null : Number(closing.difference)
   const cashStatus = difference === null ? 'Sin conteo' : difference < 0 ? 'Faltante' : difference > 0 ? 'Sobrante' : 'Caja cuadrada'
+  const printable: Printable = {
+    title: 'Cierre de turno #' + closing.id, fileName: 'cierre-' + closing.id,
+    details: [['Cajero', cashier || '—'], ['Apertura', time(closing.opened_at)], ['Cierre', time(closing.closed_at)]],
+    sections: [
+      { title: 'Cuadre de caja', values: [['Efectivo esperado', amount(closing.expected_cash)],
+        ['Efectivo contado', amount(closing.counted_cash)]], total: [cashStatus, amount(closing.difference)] },
+      { title: 'Efectivo del turno', values: [['Fondo inicial', amount(closing.opening_cash)], ['Entradas', amount(closing.cash_in)],
+        ['Cobros de crédito en efectivo', amount(closing.cash_collections)], ['Salidas', amount(closing.cash_out)],
+        ['Reembolsos en efectivo', amount(closing.refunded_cash)]] },
+      { title: 'Ventas y devoluciones', values: [['Ventas registradas', String(closing.sale_count)], ['Total vendido', amount(closing.sales_total)],
+        ['Reembolsos del turno', amount(closing.refunded_total)], ['Anulado sin reembolso', amount(closing.voided_total)]] },
+      { title: 'Totales por medio de pago', columns: ['Método', 'Confirmado', 'Pendiente', 'Reembolsado', 'Anulado'], numbers: [1, 2, 3, 4],
+        rows: closing.payment_totals.map((payment) => [
+          methods[payment.method], amount(payment.confirmed), amount(payment.pending), amount(payment.refunded), amount(payment.voided),
+        ]) },
+      ...(closing.cash_movements.length ? [{
+        title: 'Movimientos de efectivo', columns: ['Fecha', 'Tipo', 'Motivo', 'Importe'], numbers: [3],
+        rows: closing.cash_movements.map((entry) => [
+          time(entry.created_at), cashDirections[entry.direction], entry.reason, amount(entry.amount),
+        ]),
+      }] : []),
+    ],
+  }
   useEffect(() => { if (fromHistory) heading.current?.focus() }, [closing.id, fromHistory])
 
   return (
@@ -49,9 +72,7 @@ export function ShiftClosingDocument({ closing, cashier, onClose }: {
         </div>
         <div className="document-actions print-action report-actions">
           {onClose && <button type="button" onClick={onClose}>Volver al historial</button>}
-          <button type="button" onClick={() => { notify('Impresión solicitada.', 'info', 'print'); window.print() }}>
-            <Printer size={16} aria-hidden="true" /> Imprimir cierre
-          </button>
+          <PdfButton label="Abrir cierre PDF" document={printable} />
         </div>
       </header>
       <dl className="closing-totals report-lead">

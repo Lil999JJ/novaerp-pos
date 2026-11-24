@@ -19,7 +19,7 @@ class ExtractionError(Exception):
 def structured_extract(parts, schema, *, max_tokens):
     model = settings.NOVAERP_GEMINI_MODEL
     if not re.fullmatch(r"gemini-[a-z0-9][a-z0-9.-]{0,62}", model):
-        raise ExtractionError("Revisa el modelo de Gemini configurado en el servidor.", 503)
+        raise ExtractionError("La lectura automática no está disponible en este momento.", 503)
     payload = json.dumps({
         "contents": [{"parts": parts}],
         "generationConfig": {"responseMimeType": "application/json", "responseJsonSchema": schema,
@@ -32,23 +32,23 @@ def structured_extract(parts, schema, *, max_tokens):
         })
         response = connection.getresponse()
         if response.status == 429:
-            raise ExtractionError("Gemini alcanzó su límite de uso. Intenta más tarde.", 429)
+            raise ExtractionError("Se alcanzó el límite de lecturas. Intenta más tarde.", 429)
         if response.status in (401, 403):
-            raise ExtractionError("Gemini rechazó las credenciales configuradas en el servidor.", 503)
+            raise ExtractionError("La lectura automática no está disponible en este momento.", 503)
         if response.status != 200:
-            raise ExtractionError("Gemini no pudo procesar la información.")
+            raise ExtractionError("No se pudo leer la información.")
         raw = response.read(MAX_RESPONSE + 1)
         if len(raw) > MAX_RESPONSE:
-            raise ExtractionError("La respuesta de Gemini superó el límite permitido.")
+            raise ExtractionError("El borrador supera el límite permitido.")
         candidate = json.loads(raw)["candidates"][0]
         if candidate.get("finishReason") != "STOP":
-            raise ExtractionError("Gemini no devolvió una lectura completa. Revisa los datos e inténtalo de nuevo.")
+            raise ExtractionError("La lectura quedó incompleta. Revisa los datos e inténtalo de nuevo.")
         parts = candidate["content"]["parts"]
         return json.loads("".join(part.get("text", "") for part in parts if not part.get("thought")))
     except (TimeoutError, OSError, http.client.HTTPException) as exc:
-        raise ExtractionError("No se pudo completar la lectura con Gemini. Intenta más tarde.") from exc
+        raise ExtractionError("No se pudo completar la lectura. Intenta más tarde.") from exc
     except (ValueError, TypeError, KeyError, IndexError, AttributeError) as exc:
-        raise ExtractionError("Gemini no devolvió un borrador válido.") from exc
+        raise ExtractionError("No se pudo generar un borrador válido.") from exc
     finally:
         connection.close()
 

@@ -35,7 +35,7 @@ def contact_draft(request, directory):
     if not text or "\x00" in text:
         return error("Pega los datos de un solo contacto.")
     if not settings.GEMINI_API_KEY:
-        return error("Gemini aún no está configurado en el servidor.", 503)
+        return error("La preparación de fichas aún no está disponible.", 503)
     if not allow_extraction(request.user):
         return error("Espera un minuto antes de analizar otros datos.", 429)
     try:
@@ -43,7 +43,7 @@ def contact_draft(request, directory):
     except ExtractionError as exc:
         return error(str(exc), exc.status)
     if not isinstance(extracted, dict):
-        return error("Gemini no devolvió un borrador válido.", 502)
+        return error("No se pudo preparar una ficha con estos datos.", 502)
     draft = {field: clean_text(extracted.get(field), limit) for field, limit in LIMITS.items()}
     source = " ".join(text.split()).casefold()
     for field in ("name", "email", "phone"):

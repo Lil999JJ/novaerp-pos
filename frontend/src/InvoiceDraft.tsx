@@ -14,6 +14,7 @@ export type InvoiceDraft = {
 }
 
 const formats = { pdf: 'application/pdf', png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg' }
+const allowedTypes = new Set(Object.values(formats))
 
 export function InvoiceDraftPanel({ csrf, onUse, onClose }: {
   csrf?: string; onUse: (draft: InvoiceDraft) => void; onClose: () => void
@@ -24,11 +25,18 @@ export function InvoiceDraftPanel({ csrf, onUse, onClose }: {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
 
+  function chooseFile(next?: File) {
+    setFile(next)
+    setDraft(undefined)
+    setError('')
+  }
+
   async function analyze(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
     if (!file || busy) return
     const suffix = file.name.split('.').at(-1)?.toLowerCase()
-    const mime = suffix && Object.hasOwn(formats, suffix) ? formats[suffix as keyof typeof formats] : undefined
+    const mime = allowedTypes.has(file.type) ? file.type
+      : suffix && Object.hasOwn(formats, suffix) ? formats[suffix as keyof typeof formats] : undefined
     if (!mime) { setError('Selecciona un PDF, JPG o PNG.'); return }
     if (file.size > 5 * 1024 * 1024) { setError('El documento supera el límite de 5 MB.'); return }
     setDraft(undefined)
@@ -48,11 +56,18 @@ export function InvoiceDraftPanel({ csrf, onUse, onClose }: {
 
   return <FloatingForm title="Borrador desde factura" busy={busy} onClose={onClose}>
     <section className="panel">
-      <p>El archivo se envía a Google Gemini al pulsar Analizar. Para pruebas en el plan gratuito, usa documentos ficticios o anonimizados.</p>
+      <p>Pega una imagen de la factura o selecciona el archivo. Revisa el borrador antes de usarlo.</p>
+      <div tabIndex={0} className="invoice-paste" aria-label="Pegar documento de la factura" onPaste={(event) => {
+        const pasted = Array.from(event.clipboardData.files).find((item) => allowedTypes.has(item.type))
+        if (!busy && pasted) {
+          event.preventDefault()
+          chooseFile(pasted)
+        }
+      }}>{file ? file.name : 'Haz clic aquí y pega la imagen de la factura'}</div>
       <form className="finance-filters" onSubmit={(event) => void analyze(event)}>
-        <label>Factura en PDF, JPG o PNG<input type="file" accept=".pdf,.jpg,.jpeg,.png" required disabled={busy}
-          onChange={(event) => { setFile(event.target.files?.[0]); setDraft(undefined); setError('') }} /></label>
-        <button className="primary" disabled={busy || !file}>{busy ? 'Analizando…' : 'Analizar con Gemini'}</button>
+        <label>Factura en PDF, JPG o PNG<input type="file" accept=".pdf,.jpg,.jpeg,.png" disabled={busy}
+          onChange={(event) => chooseFile(event.target.files?.[0])} /></label>
+        <button className="primary" disabled={busy || !file}>{busy ? 'Preparando…' : 'Preparar borrador'}</button>
         <button type="button" disabled={busy} onClick={onClose}>Cerrar</button>
       </form>
       {error && <p className="alert" role="alert">{error}</p>}

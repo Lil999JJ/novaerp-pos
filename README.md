@@ -115,10 +115,10 @@ para actualizar el permiso del grupo Auditoría en una base existente.
 
 ## Borradores de compra con IA
 
-En **Compras → Borrador con IA** se puede analizar una factura PDF, JPG o PNG de
-hasta 5 MB y pasar los campos leídos al formulario de una nueva orden. El usuario
-revisa proveedor, productos, cantidades y costos antes de guardar. Django envía el
-documento a Google Gemini cuando el usuario pulsa **Analizar con Gemini**.
+En **Compras → Borrador con IA** puedes pegar una imagen de la factura o seleccionar
+un PDF, JPG o PNG de hasta 5 MB. **Preparar borrador** lee el documento y permite
+trasladar los datos a una nueva orden. Revisa proveedor, productos, cantidades y
+costos antes de guardar.
 
 Una coincidencia única por SKU o código de barras con un producto activo
 se selecciona en la orden. Si el código coincide con varios productos o con
@@ -137,10 +137,9 @@ permite elegir otro modelo compatible. Para pruebas del plan gratuito, usa
 documentos ficticios o anonimizados y consulta las condiciones de tratamiento de
 datos de Google antes de usar documentos reales.
 
-En **Clientes** y **Proveedores**, **Preparar con IA** convierte texto sobre
-un contacto en un formulario editable. El texto se envía a Gemini al pulsar
-**Analizar con Gemini**. La coincidencia por RNC o cédula consulta la ficha
-existente en el directorio correspondiente. Para registrar una nueva ficha
+En **Clientes** y **Proveedores**, copia y pega los datos del contacto y pulsa
+**Preparar ficha** para revisar el borrador editable. La coincidencia por RNC o
+cédula consulta la ficha existente en el directorio. Para registrar una nueva ficha
 se requiere el permiso de alta y una confirmación mediante **Guardar**.
 Desde una factura de compra también se puede revisar y registrar un
 proveedor nuevo sin salir de la orden.
@@ -223,6 +222,11 @@ del navegador. Desde el celular, abre la aplicación mediante HTTPS.
 Al cobrar en efectivo, puedes indicar cuánto entregó el cliente y ver el
 cambio antes de finalizar. El ticket conserva ambos importes y el cierre
 de caja toma únicamente el monto neto del pago.
+
+Los tickets de venta y comprobantes de devolución ofrecen papel térmico de
+58 u 80 mm. Las cotizaciones, cierres y reportes usan tamaño Carta. Abre el
+PDF para imprimirlo desde el visor o usa **Descargar PDF** para guardar el
+archivo.
 
 Sucursales, MFA, emparejamiento entre celular y PC e IA quedan para entregas
 posteriores.

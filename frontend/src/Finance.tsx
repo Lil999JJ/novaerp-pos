@@ -1,9 +1,11 @@
 import { useToast } from './toast-context'
-import { ArrowDownToLine, Landmark, Printer, Wallet } from 'lucide-react'
+import { ArrowDownToLine, Landmark, Wallet } from 'lucide-react'
 import { FloatingFilters, FloatingForm } from './FloatingForm'
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { api, message } from './api'
 import { methods } from './payments'
+import { PdfButton } from './PdfButton'
+import type { Printable } from './print-pdf'
 
 const amount = new Intl.NumberFormat('es-DO', { style: 'currency', currency: 'DOP' })
 const dateTime = new Intl.DateTimeFormat('es-DO', {
@@ -37,6 +39,34 @@ type Report = Range & {
   days: (Totals & { date: string })[]
   totals: Totals
   methods: { method: keyof typeof methods; confirmed: string; pending: string; refunded: string; voided: string }[]
+}
+
+function salesPdf(report: Report): Printable {
+  const totals = report.totals
+  return {
+    title: 'Reporte de ventas', fileName: 'ventas-' + report.start + '-' + report.end,
+    landscape: true,
+    details: [['Período', formatDay(report.start) + ' – ' + formatDay(report.end)], ['Ventas registradas', String(totals.count)]],
+    sections: [
+      { title: 'Resumen del período', values: [
+        ['Total vendido', formatAmount(totals.total)], ['Ventas a crédito', formatAmount(totals.credit_sales)],
+        ['Pagos confirmados', formatAmount(totals.confirmed)], ['Pagos pendientes', formatAmount(totals.pending)],
+        ['Importe reembolsado', formatAmount(totals.refunded)], ['Anulado sin reembolso', formatAmount(totals.voided)],
+        ['ITBIS', formatAmount(totals.tax)], ['ITBIS reversado', formatAmount(totals.refunded_tax)],
+      ], total: ['Ventas netas', formatAmount(totals.net_sales)] },
+      { title: 'Detalle diario', columns: [
+        'Fecha', 'Ventas', 'Subtotal', 'ITBIS', 'Total', 'Confirmado', 'Pendiente', 'Reembolsado', 'Anulado', 'Ventas netas',
+      ], numbers: [1, 2, 3, 4, 5, 6, 7, 8, 9],
+      rows: report.days.map((day) => [
+        formatDay(day.date), String(day.count), formatAmount(day.subtotal), formatAmount(day.tax), formatAmount(day.total),
+        formatAmount(day.confirmed), formatAmount(day.pending), formatAmount(day.refunded), formatAmount(day.voided), formatAmount(day.net_sales),
+      ]) },
+      { title: 'Totales por medio de pago', columns: ['Método', 'Confirmado', 'Pendiente', 'Reembolsado', 'Anulado'], numbers: [1, 2, 3, 4],
+        rows: report.methods.map((row) => [
+          methods[row.method], formatAmount(row.confirmed), formatAmount(row.pending), formatAmount(row.refunded), formatAmount(row.voided),
+        ]) },
+    ],
+  }
 }
 
 export function ReconciliationPage({ csrf, canConfirm }: { csrf?: string; canConfirm: boolean }) {
@@ -226,9 +256,7 @@ export function SalesReportPage() {
             <a className="button-link" href={exportUrl} onClick={() => notify('Descarga del CSV solicitada.', 'info', 'export')}>
               <ArrowDownToLine size={16} aria-hidden="true" /> Descargar CSV
             </a>
-            <button type="button" onClick={() => { notify('Impresión solicitada.', 'info', 'print'); window.print() }}>
-              <Printer size={16} aria-hidden="true" /> Imprimir reporte
-            </button>
+            <PdfButton label="Abrir reporte PDF" document={salesPdf(report)} />
           </div>
         </header>
         <dl className="closing-totals report-lead">

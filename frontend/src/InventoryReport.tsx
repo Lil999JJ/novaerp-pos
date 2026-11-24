@@ -2,6 +2,8 @@ import { useToast } from './toast-context'
 import { FloatingFilters } from './FloatingForm'
 import { useEffect, useState, type FormEvent } from 'react'
 import { api, message } from './api'
+import { PdfButton } from './PdfButton'
+import type { Printable } from './print-pdf'
 
 const labels = { out: 'Agotado', low: 'Bajo stock', available: 'Disponible', inactive: 'Inactivo' }
 const filtersByStock = { active: 'Todos los activos', ...labels }
@@ -32,9 +34,6 @@ export function InventoryReport() {
   const [query, setQuery] = useState({ filters: initialFilters, page: 1 })
   const [report, setReport] = useState<Results>()
   const [error, setError] = useState('')
-  const [printError, setPrintError] = useState('')
-  const [printing, setPrinting] = useState(false)
-  const [printRows, setPrintRows] = useState<Row[]>()
 
   useEffect(() => {
     let current = true
@@ -45,41 +44,30 @@ export function InventoryReport() {
     return () => { current = false }
   }, [query])
 
-  useEffect(() => {
-    if (!printRows) return
-    function finishPrint() {
-      setPrinting(false)
-      setPrintRows(undefined)
-    }
-    window.addEventListener('afterprint', finishPrint)
-    notify('Impresión solicitada.', 'info', 'print')
-    window.print()
-    return () => window.removeEventListener('afterprint', finishPrint)
-  }, [notify, printRows])
-
   function load(next: typeof query) {
     setReport(undefined)
     setError('')
-    setPrintError('')
     setQuery(next)
   }
 
   function search(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
-    if (!printing) load({ filters: { ...filters, q: filters.q.trim() }, page: 1 })
+    load({ filters: { ...filters, q: filters.q.trim() }, page: 1 })
   }
 
-  function print() {
-    setPrinting(true)
-    setPrintError('')
+  async function printable(): Promise<Printable> {
     const params = new URLSearchParams({ ...query.filters, format: 'print' })
-    void api<{ products: Row[] }>(path + '?' + params).then(({ products }) => setPrintRows(products))
-      .catch((failure) => {
-        const detail = message(failure)
-        setPrintError(detail)
-        notify(detail, 'error')
-        setPrinting(false)
-      })
+    const { products } = await api<{ products: Row[] }>(path + '?' + params)
+    const details: [string, string][] = [
+      ['Estado', filtersByStock[query.filters.status]], ['Stock bajo hasta', integer.format(Number(query.filters.low))],
+      ['Productos', integer.format(products.length)],
+    ]
+    if (query.filters.q) details.push(['Búsqueda', query.filters.q])
+    return {
+      title: 'Reporte de inventario', fileName: 'reporte-inventario', details,
+      sections: [{ title: 'Existencias por producto', columns: ['SKU', 'Producto', 'Código de barras', 'Existencias', 'Estado'], numbers: [3],
+        rows: products.map((row) => [row.sku, row.name, row.barcode || '—', integer.format(row.stock), labels[row.status]]) }],
+    }
   }
 
   const exportUrl = '/api/' + path + '?' + new URLSearchParams({ ...query.filters, format: 'csv' })
@@ -94,8 +82,8 @@ export function InventoryReport() {
         </select></label>
         <label>Límite de stock bajo<input type="number" min="0" max="2147483647" step="1" required value={filters.low}
           onChange={(event) => setFilters({ ...filters, low: event.target.value })} /></label>
-        <button className="primary" disabled={printing}>Consultar</button>
-        <button type="button" disabled={printing} onClick={() => {
+        <button className="primary">Consultar</button>
+        <button type="button" onClick={() => {
           setFilters(initialFilters); load({ filters: initialFilters, page: 1 })
         }}>Limpiar</button>
       </form>
@@ -109,29 +97,22 @@ export function InventoryReport() {
         </div>
         {report && <div className="document-actions print-action">
           <a href={exportUrl} onClick={() => notify('Descarga del CSV solicitada.', 'info', 'export')} className="button-link">Descargar CSV</a>
-          <button type="button" disabled={printing || !report.count} onClick={print}>
-            {printing ? 'Preparando impresión…' : 'Imprimir reporte'}
-          </button>
+          <PdfButton label="Abrir inventario PDF" document={printable} disabled={!report.count} />
         </div>}
       </header>
       {error ? <><p className="alert" role="alert">{error}</p>
         <button type="button" onClick={() => load({ ...query })}>Reintentar</button></>
         : !report ? <p className="empty" role="status">Cargando existencias…</p>
         : <>
-          {printError && <p className="alert print-action" role="alert">{printError}</p>}
-          <div className={printRows ? 'print-action' : undefined}>
+          <div>
             <p>{integer.format(report.count)} {report.count === 1 ? 'producto' : 'productos'}</p>
             <InventoryTable rows={report.products} />
           </div>
-          {printRows && <div className="stock-report-print">
-            <p>{integer.format(printRows.length)} {printRows.length === 1 ? 'producto' : 'productos'}</p>
-            <InventoryTable rows={printRows} />
-          </div>}
           {(query.page > 1 || report.has_next) && <nav className="document-actions print-action" aria-label="Páginas del reporte">
-            <button type="button" disabled={printing || query.page === 1}
+            <button type="button" disabled={query.page === 1}
               onClick={() => load({ ...query, page: query.page - 1 })}>Anterior</button>
             <span>Página {query.page}</span>
-            <button type="button" disabled={printing || !report.has_next}
+            <button type="button" disabled={!report.has_next}
               onClick={() => load({ ...query, page: query.page + 1 })}>Siguiente</button>
           </nav>}
         </>}

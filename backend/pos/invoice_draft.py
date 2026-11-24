@@ -43,7 +43,7 @@ def request_gemini(content, mime):
 
 def normalize_draft(data):
     if not isinstance(data, dict) or not isinstance(data.get("lines"), list) or len(data["lines"]) > MAX_ROWS:
-        raise ExtractionError("Gemini no devolvió un borrador válido.")
+        raise ExtractionError("No se pudo preparar un borrador de esta factura.")
     document = normalized_document(clean_text(data.get("supplier_document"), 24)) or ""
     supplier = None
     if document:
@@ -51,7 +51,7 @@ def normalize_draft(data):
     lines = []
     for row in data["lines"]:
         if not isinstance(row, dict):
-            raise ExtractionError("Gemini no devolvió un borrador válido.")
+            raise ExtractionError("No se pudo preparar un borrador de esta factura.")
         quantity = clean_text(row.get("quantity"), 12)
         unit_cost = clean_text(row.get("unit_cost"), 30)
         try:
@@ -84,7 +84,7 @@ def invoice_draft(request):
     if not request.user.has_perms(("pos.add_purchaseorder", "pos.view_supplier")):
         return error("No tienes permiso para preparar órdenes de compra.", 403)
     if not settings.GEMINI_API_KEY:
-        return error("Gemini aún no está configurado en el servidor.", 503)
+        return error("La preparación de facturas aún no está disponible.", 503)
     mime = request.content_type
     if mime not in SIGNATURES:
         return error("Selecciona un PDF, JPG o PNG.", 415)

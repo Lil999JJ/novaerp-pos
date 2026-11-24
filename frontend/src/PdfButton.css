@@ -1,0 +1,9 @@
+.pdf-actions { display: inline-flex; flex-wrap: wrap; align-items: end; gap: 8px; }
+.pdf-actions button { display: inline-flex; gap: 6px; align-items: center; }
+.pdf-actions button svg { flex: none; }
+.pdf-actions label { flex: none; }
+.pdf-actions .pdf-download { justify-content: center; width: 40px; padding-inline: 0; }
+
+@media print {
+  .pdf-actions { display: none; }
+}

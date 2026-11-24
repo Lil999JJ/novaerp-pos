@@ -2,6 +2,8 @@ import { useToast } from './toast-context'
 import { FloatingForm } from './FloatingForm'
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { api, ApiError, message } from './api'
+import { PdfButton } from './PdfButton'
+import type { Printable } from './print-pdf'
 
 const methods = { cash: 'Efectivo', card: 'Tarjeta', deposit: 'Depósito', transfer: 'Transferencia' }
 const amount = new Intl.NumberFormat('es-DO', { style: 'currency', currency: 'DOP' })
@@ -35,6 +37,40 @@ type ReturnDocument = Availability['history'][number] & {
 
 const cents = (value: string) => Math.round(Number(value) * 100)
 const money = (value: number) => amount.format(value / 100)
+
+function returnPdf(document: ReturnDocument): Printable {
+  const voided = document.payments.some((payment) => payment.voided)
+  const details: [string, string][] = [
+    ['Venta', '#' + document.sale_id], ['Turno', '#' + document.shift_id],
+    ['Fecha', date.format(new Date(document.created_at))], ['Autorizó', document.operator],
+    ['Motivo', document.reason],
+  ]
+  if (document.customer_name) details.push(['Cliente', document.customer_name])
+  const refunds = document.payments.map((payment): [string, string] => {
+    const label = methods[payment.method] + (payment.voided ? ' · Anulado sin reembolso' : '')
+    return [payment.reference ? label + '\nRef. ' + payment.reference : label, money(cents(payment.amount))]
+  })
+  const collections = document.collection_refunds.map((payment): [string, string] => [
+    methods[payment.method] + (payment.reference ? '\nRef. ' + payment.reference : ''), money(cents(payment.amount)),
+  ])
+  return {
+    fileName: (voided ? 'anulacion-' : 'devolucion-') + document.id,
+    title: (voided ? 'Anulación interna #' : 'Devolución interna #') + document.id,
+    details,
+    sections: [
+      { title: 'Artículos', columns: ['Producto', 'Cant.', 'Precio unit.'], numbers: [1, 2],
+        rows: document.lines.map((line) => [
+          line.name + '\n' + (line.restock ? 'Repuesto en inventario' : 'Sin reposición'),
+          String(line.quantity), money(cents(line.unit_price)),
+        ]) },
+      { values: [['Subtotal', money(cents(document.subtotal))], ['ITBIS reversado', money(cents(document.tax))]],
+        total: [voided ? 'Total anulado' : 'Total devuelto', money(cents(document.total))] },
+      { values: cents(document.credit_reduction) > 0 ? [['Reducción del saldo a crédito', money(cents(document.credit_reduction))]] : [] },
+      { title: 'Detalle de pagos', values: refunds },
+      { title: 'Abonos reembolsados', values: collections },
+    ],
+  }
+}
 
 function returnTotal(line: Item, quantity: number) {
   const tax = BigInt(cents(line.tax))
@@ -305,7 +341,7 @@ export function SaleReturns({ saleId, canReturn, hasShift, csrf, onSaved }: {
           {payment.reference && <small>Referencia {payment.reference}</small>}</li>
       ))}</ul>}
       <div className="receipt-actions">
-        <button type="button" onClick={() => { notify('Impresión solicitada.', 'info', 'print'); window.print() }}>Imprimir comprobante</button>
+        <PdfButton label="Abrir comprobante PDF" document={returnPdf(document)} thermal />
         <button type="button" onClick={() => setDocument(undefined)}>Cerrar comprobante</button>
       </div>
     </section>}

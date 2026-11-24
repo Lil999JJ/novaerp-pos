@@ -1,8 +1,9 @@
 import { useToast } from './toast-context'
-import { ChevronRight, FileText, Pencil, Plus, Printer, Search, Sparkles, Store, X } from 'lucide-react'
+import { ChevronRight, FileText, Pencil, Plus, Search, Sparkles, Store, X } from 'lucide-react'
 import { FloatingForm } from './FloatingForm'
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { api, message } from './api'
+import { PdfButton } from './PdfButton'
 import './Commerce.css'
 
 export type Customer = {
@@ -174,12 +175,13 @@ export function CustomersPage({ csrf, canAdd, canEdit, directory = 'customers' }
     <>
       {assisting && <FloatingForm title={`Preparar ficha de ${singular} con IA`} busy={busy} onClose={() => selectEditor(null)}>
         <form className="panel" onSubmit={analyze}>
-          <p>Al pulsar Analizar, el texto se envía a Google Gemini. Pega solo los datos necesarios de un contacto.</p>
-          <label>Datos del {singular}<textarea name="text" rows={4} maxLength={2000} required disabled={busy} /></label>
+          <p>Copia y pega los datos del {singular}. Revisa la ficha antes de guardarla.</p>
+          <label>Datos del {singular}<textarea name="text" rows={4} maxLength={2000} required disabled={busy}
+            placeholder="Nombre, RNC o cédula, teléfono y correo electrónico" /></label>
           {existing && <p role="status">Ese documento ya está registrado a nombre de {existing.name} ({existing.document}).</p>}
           {formError && <p className="alert" role="alert">{formError}</p>}
           <div className="document-actions">
-            <button className="primary" disabled={busy}>{busy ? 'Analizando…' : 'Analizar con Gemini'}</button>
+            <button className="primary" disabled={busy}>{busy ? 'Preparando…' : 'Preparar ficha'}</button>
             {existing && <button type="button" disabled={busy} onClick={() => {
               setSearch(existing.document ?? existing.name)
               setContactId(existing.id)
@@ -432,9 +434,18 @@ export function QuotesPage({ csrf, products, canAdd, canSell, onConvert }: {
             <div className="quote-total"><dt>Total cotizado</dt><dd>{amount(activeQuote.total)}</dd></div>
           </dl>
           <div className="document-actions print-action">
-            <button type="button" className="commerce-button" onClick={() => { notify('Impresión solicitada.', 'info', 'print'); window.print() }}>
-              <Printer size={16} aria-hidden="true" /> Imprimir cotización
-            </button>
+              <PdfButton label="Abrir cotización PDF" document={{
+                fileName: 'cotizacion-' + activeQuote.id, title: 'Cotización #' + activeQuote.id,
+                details: [['Cliente', activeQuote.customer_name], ['Válida hasta', expiry(activeQuote.expires_on)],
+                  ['Estado', quoteStates[quoteStatus(activeQuote)]], ...(activeQuote.sale_id
+                    ? [['Venta vinculada', '#' + activeQuote.sale_id] as [string, string]] : [])],
+                sections: [
+                  { title: 'Productos cotizados', columns: ['Producto', 'Cantidad', 'Precio unitario', 'ITBIS'], numbers: [1, 2, 3],
+                    rows: activeQuote.lines.map((line) => [line.name, String(line.quantity), amount(line.unit_price), amount(line.tax)]) },
+                  { values: [['Subtotal', amount(activeQuote.subtotal)], ['ITBIS', amount(activeQuote.tax)]],
+                    total: ['Total cotizado', amount(activeQuote.total)] },
+                ],
+              }} />
             {canSell && !activeQuote.expired && !activeQuote.sale_id &&
               <button type="button" className="primary commerce-button" onClick={() => onConvert(activeQuote)}>
                 <Store size={16} aria-hidden="true" /> Llevar a caja

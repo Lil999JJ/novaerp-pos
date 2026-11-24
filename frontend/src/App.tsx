@@ -3,7 +3,7 @@ import { FloatingForm } from './FloatingForm'
 import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from 'react'
 import {
   ArrowDown, Banknote, Barcode, Boxes, ChartNoAxesCombined, CreditCard, FileText, History, Landmark, LayoutDashboard,
-  LogOut, Menu, Minus, Moon, PackageOpen, Pencil, Plus, Printer, ReceiptText, Search, ShoppingBag, ShoppingBasket,
+  LogOut, Menu, Minus, Moon, PackageOpen, Pencil, Plus, ReceiptText, Search, ShoppingBag, ShoppingBasket,
   Store, Sun, Truck, UsersRound, Wallet, X,
 } from 'lucide-react'
 import { api as request, ApiError, message } from './api'
@@ -23,6 +23,8 @@ import { AuditLog } from './AuditLog'
 import { Payables } from './Payables'
 import { Receivables } from './Receivables'
 import { Dashboard } from './Dashboard'
+import { PdfButton } from './PdfButton'
+import type { Printable } from './print-pdf'
 import { ShiftClosingDocument, ShiftClosingsPage, type Shift } from './ShiftClosings'
 import { cashDirections, methods } from './payments'
 import './App.css'
@@ -82,6 +84,38 @@ const currency = new Intl.NumberFormat('es-DO', { style: 'currency', currency: '
 const date = new Intl.DateTimeFormat('es-DO', { dateStyle: 'medium', timeStyle: 'short', timeZone: 'America/Santo_Domingo' })
 const dateOnly = new Intl.DateTimeFormat('es-DO', { dateStyle: 'medium', timeZone: 'UTC' })
 const formatAmount = (amount: string) => currency.format(Number(amount))
+
+function receiptPdf(receipt: Receipt): Printable {
+  const details: [string, string][] = [['Fecha', date.format(new Date(receipt.created_at))]]
+  if (receipt.customer_name) details.push(['Cliente', receipt.customer_name])
+  if (receipt.quote_id) details.push(['Cotización', '#' + receipt.quote_id])
+  if (receipt.credit_due_on) details.push(['Vence el crédito', dateOnly.format(new Date(receipt.credit_due_on))])
+
+  const payments = receipt.payments.map((payment): [string, string][] => {
+    const label = methods[payment.method] + (payment.voided ? ' · Anulado' : payment.pending ? ' · Pendiente' : '')
+    const values: [string, string][] = [[label, formatAmount(payment.amount)]]
+    if (payment.cash_received != null && payment.cash_change != null) {
+      values.push(['Recibido', formatAmount(payment.cash_received)], ['Cambio', formatAmount(payment.cash_change)])
+    }
+    return values
+  }).flat()
+
+  return {
+    fileName: 'ticket-' + receipt.id,
+    title: 'Ticket interno #' + receipt.id,
+    details,
+    sections: [
+      { title: 'Artículos', columns: ['Producto', 'Cant.', 'Importe'], numbers: [1, 2],
+        rows: receipt.lines.map((line) => [
+          line.name + '\n' + formatAmount(line.unit_price) + ' c/u', String(line.quantity),
+          currency.format(Math.round(Number(line.unit_price) * 100) * line.quantity / 100),
+        ]) },
+      { values: [['Subtotal', formatAmount(receipt.subtotal)], ['ITBIS', formatAmount(receipt.tax)]],
+        total: ['Total', formatAmount(receipt.total)] },
+      { title: 'Pagos', values: payments },
+    ],
+  }
+}
 
 const api = <T,>(path: string, csrf?: string, payload?: unknown) => request<T>(path + '/', csrf, payload)
 const loadProducts = (user?: User | null) => request<{ products: Product[] }>(
@@ -962,9 +996,7 @@ function App() {
             </li>)}</ul>
           </section>}
           <div className="receipt-actions">
-            {(!showReturns || page !== 'Ventas') && <button type="button" onClick={() => { notify('Impresión solicitada.', 'info', 'print'); window.print() }}>
-              <Printer size={15} aria-hidden="true" />Imprimir ticket
-            </button>}
+            <PdfButton label="Abrir ticket PDF" document={receiptPdf(receipt)} thermal />
             {page === 'Ventas' && <button aria-expanded={showReturns} aria-controls={showReturns ? 'sale-return-panel' : undefined}
               onClick={() => setShowReturns((visible) => !visible)}>
               {showReturns ? 'Ocultar devoluciones' : 'Devoluciones y anulaciones'}
