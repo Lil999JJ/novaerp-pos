@@ -20,6 +20,7 @@ from django.middleware.csrf import get_token
 from django.utils import timezone
 
 from .models import CashMovement, Customer, Payment, Product, Quote, QuoteLine, ReturnPayment, Sale, SaleLine, Shift, StockMovement
+from .session_access import SESSION_VERSION_KEY, session_version
 
 CENT = Decimal("0.01")
 ZERO = Decimal("0.00")
@@ -140,9 +141,14 @@ def sign_in(request):
     user = authenticate(request, username=username, password=password)
     if user is None:
         return error("Usuario o contraseña incorrectos.", 401)
+    with transaction.atomic():
+        current = User.objects.select_for_update().filter(pk=user.pk, is_active=True, password=user.password).first()
+        if current is None:
+            return error("Usuario o contraseña incorrectos.", 401)
+        login(request, current, backend=user.backend)
+        request.session[SESSION_VERSION_KEY] = session_version(current.pk)
     cache.delete(key)
-    login(request, user)
-    return JsonResponse({"user": user_data(user), "csrf": get_token(request)})
+    return JsonResponse({"user": user_data(current), "csrf": get_token(request)})
 
 
 def string_password(value):

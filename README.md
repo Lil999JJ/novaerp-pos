@@ -82,6 +82,11 @@ roles. Los perfiles disponibles se inicializan con `setup_roles`. Las cuentas
 administradoras y las cuentas marcadas como personal de Django se gestionan
 fuera de esta pantalla.
 
+**Cerrar sesiones** obliga al usuario a iniciar sesión de nuevo en cada equipo.
+**Desactivar** bloquea el acceso y también revoca las sesiones existentes. Al
+reactivar una cuenta, el usuario debe volver a entrar. Si había un turno abierto,
+el turno y sus movimientos quedan guardados.
+
 ## Despliegue
 
 La arquitectura prevista usa Cloudflare Pages para React, Render para Django

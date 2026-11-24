@@ -39,6 +39,7 @@ MIDDLEWARE = [
     "django.middleware.common.CommonMiddleware",
     "django.middleware.csrf.CsrfViewMiddleware",
     "django.contrib.auth.middleware.AuthenticationMiddleware",
+    "pos.session_access.enforce_session_version",
 ]
 ROOT_URLCONF = "urls"
 WSGI_APPLICATION = "wsgi.application"

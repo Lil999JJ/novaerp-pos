@@ -3,6 +3,11 @@ from django.db import models
 from django.db.models import F, Q
 
 
+class UserSessionVersion(models.Model):
+    user = models.OneToOneField(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, primary_key=True)
+    version = models.UUIDField(editable=False)
+
+
 class Product(models.Model):
     sku = models.CharField(max_length=48, unique=True)
     name = models.CharField(max_length=140)

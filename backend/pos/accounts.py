@@ -1,3 +1,5 @@
+from uuid import uuid4
+
 from django.contrib.auth.models import Group, User
 from django.contrib.auth.password_validation import validate_password
 from django.core.exceptions import ValidationError
@@ -6,6 +8,7 @@ from django.db import IntegrityError, transaction
 from django.db.models import Prefetch, Q
 from django.http import JsonResponse
 
+from .models import UserSessionVersion
 from .roles import ROLE_PERMISSIONS
 from .views import body, endpoint, error, string, string_password
 
@@ -98,3 +101,24 @@ def change_roles(request, user_id):
         user.groups.remove(*previous)
         user.groups.add(*roles)
     return JsonResponse({"user": account_data(user, roles)})
+
+
+@endpoint("POST")
+def change_access(request, user_id):
+    if not request.user.is_superuser:
+        return error("Solo la administración puede cambiar el acceso de usuarios.", 403)
+    data = body(request)
+    action = data.get("action")
+    if set(data) != {"action"} or action not in ("activate", "deactivate", "revoke"):
+        return error("Selecciona una acción de acceso válida.")
+    with transaction.atomic():
+        user = operational_users().select_for_update().filter(pk=user_id).first()
+        if user is None:
+            return error("No encontramos un usuario operativo con ese número.", 404)
+        new_status = user.is_active if action == "revoke" else action == "activate"
+        if action == "revoke" or user.is_active != new_status:
+            UserSessionVersion.objects.update_or_create(user=user, defaults={"version": uuid4()})
+        if user.is_active != new_status:
+            user.is_active = new_status
+            user.save(update_fields=["is_active"])
+    return JsonResponse({"active": user.is_active})

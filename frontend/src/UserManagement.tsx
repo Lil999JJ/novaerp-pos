@@ -4,12 +4,19 @@ import { api, message } from './api'
 const path = 'admin/users/'
 type Account = { id: number; username: string; name: string; active: boolean; roles: string[] }
 type Directory = { users: Account[]; roles: string[]; has_next: boolean }
+type AccessAction = 'activate' | 'deactivate' | 'revoke'
+const accessLabels = {
+  activate: ['Reactivar cuenta', 'La cuenta podrá iniciar sesión de nuevo.', 'Cuenta reactivada.'],
+  deactivate: ['Desactivar cuenta', 'Se cerrarán sus sesiones y se bloqueará el acceso. Si hay un turno abierto, quedará pendiente.', 'Cuenta desactivada.'],
+  revoke: ['Cerrar sesiones', 'La cuenta tendrá que iniciar sesión de nuevo en todos sus dispositivos.', 'Sesiones cerradas.'],
+}
 
 export function UserManagement({ csrf }: { csrf: string }) {
   const [directory, setDirectory] = useState<Directory>()
   const [request, setRequest] = useState({ q: '', page: 1 })
   const [search, setSearch] = useState('')
   const [editor, setEditor] = useState<Account | 'new'>()
+  const [access, setAccess] = useState<{ account: Account; action: AccessAction }>()
   const [loading, setLoading] = useState(true)
   const [saving, setSaving] = useState(false)
   const [listError, setListError] = useState('')
@@ -17,7 +24,7 @@ export function UserManagement({ csrf }: { csrf: string }) {
   const [notice, setNotice] = useState('')
   const editorHeading = useRef<HTMLHeadingElement>(null)
 
-  useEffect(() => { if (editor) editorHeading.current?.focus() }, [editor])
+  useEffect(() => { if (editor || access) editorHeading.current?.focus() }, [editor, access])
 
   useEffect(() => {
     let current = true
@@ -40,6 +47,25 @@ export function UserManagement({ csrf }: { csrf: string }) {
     setFormError('')
     setNotice('')
     setEditor(next)
+    setAccess(undefined)
+  }
+
+  function confirmAccess(account: Account, action: AccessAction) {
+    openEditor()
+    setAccess({ account, action })
+  }
+
+  async function saveAccess() {
+    if (!access || saving) return
+    setSaving(true)
+    setFormError('')
+    try {
+      await api(path + access.account.id + '/access/', csrf, { action: access.action })
+      setNotice(accessLabels[access.action][2])
+      setAccess(undefined)
+      load({ ...request })
+    } catch (failure) { setFormError(message(failure)) }
+    finally { setSaving(false) }
   }
 
   async function save(event: FormEvent<HTMLFormElement>) {
@@ -76,6 +102,17 @@ export function UserManagement({ csrf }: { csrf: string }) {
 
   return <>
     {notice && <p className="notice" role="status">{notice}</p>}
+    {access && <section className="panel product-form">
+      <h2 ref={editorHeading} tabIndex={-1}>{accessLabels[access.action][0]} de {access.account.username}</h2>
+      <p>{accessLabels[access.action][1]}</p>
+      {formError && <p className="alert" role="alert">{formError}</p>}
+      <div className="document-actions">
+        <button className="primary" type="button" disabled={saving} onClick={() => void saveAccess()}>
+          {accessLabels[access.action][0]}
+        </button>
+        <button type="button" disabled={saving} onClick={() => openEditor()}>Cancelar</button>
+      </div>
+    </section>}
     {editor && <form key={editor === 'new' ? 'new' : editor.id} className="panel product-form" onSubmit={(event) => void save(event)}>
       <h2 ref={editorHeading} tabIndex={-1}>{editor === 'new' ? 'Crear usuario operativo' : `Editar roles de ${editor.username}`}</h2>
       {editor === 'new' && <div className="form-grid">
@@ -122,8 +159,16 @@ export function UserManagement({ csrf }: { csrf: string }) {
             <tbody>{directory.users.map((account) => <tr key={account.id}>
               <td>{account.username}</td><td>{account.name || '—'}</td><td>{account.roles.join(', ') || '—'}</td>
               <td>{account.active ? 'Activo' : 'Inactivo'}</td>
-              <td><button type="button" aria-label={'Editar roles de ' + account.username} disabled={saving || !directory.roles.length}
-                onClick={() => openEditor(account)}>Editar roles</button></td>
+              <td><div className="document-actions">
+                <button type="button" aria-label={'Editar roles de ' + account.username} disabled={saving || !directory.roles.length}
+                  onClick={() => openEditor(account)}>Editar roles</button>
+                {account.active && <button type="button" disabled={saving} aria-label={'Cerrar sesiones de ' + account.username}
+                  onClick={() => confirmAccess(account, 'revoke')}>Cerrar sesiones</button>}
+                <button type="button" disabled={saving} aria-label={(account.active ? 'Desactivar ' : 'Reactivar ') + account.username}
+                  onClick={() => confirmAccess(account, account.active ? 'deactivate' : 'activate')}>
+                  {account.active ? 'Desactivar' : 'Reactivar'}
+                </button>
+              </div></td>
             </tr>)}</tbody>
           </table></div> : <p className="empty">No hay usuarios operativos para esta búsqueda.</p>}
           {(request.page > 1 || directory.has_next) && <nav className="document-actions" aria-label="Páginas de usuarios">

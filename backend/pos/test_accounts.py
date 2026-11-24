@@ -4,6 +4,8 @@ from django.contrib.auth.models import Group, User
 from django.core.management import call_command
 from django.test import Client, TestCase
 
+from .models import Shift, UserSessionVersion
+
 
 class AccountTests(TestCase):
     path = "/api/admin/users/"
@@ -72,3 +74,51 @@ class AccountTests(TestCase):
         self.assertTrue(self.operator.groups.filter(pk=custom.pk).exists())
         self.assertEqual(runtime.get("/api/shift/").status_code, 403)
         self.assertEqual(runtime.get("/api/reconciliation/").status_code, 200)
+
+    def test_revokes_all_devices_and_keeps_account_active(self):
+        self.operator.set_password(self.password)
+        self.operator.save(update_fields=["password"])
+        first, second = Client(), Client()
+        credentials = {"username": self.operator.username, "password": self.password}
+        self.assertEqual(first.post("/api/login/", credentials, content_type="application/json").status_code, 200)
+        second.force_login(self.operator)
+        self.assertEqual(second.get("/api/shift/").status_code, 200)
+
+        path = f"{self.path}{self.operator.pk}/access/"
+        self.assertEqual(second.post(path, {"action": "revoke"}, content_type="application/json").status_code, 403)
+        self.client.force_login(self.admin)
+        guarded = Client(enforce_csrf_checks=True)
+        guarded.force_login(self.admin)
+        self.assertEqual(guarded.post(path, {"action": "revoke"}, content_type="application/json").status_code, 403)
+        self.assertEqual(self.client.post(path, {"action": "revoke"}, content_type="application/json").json(), {"active": True})
+        self.assertEqual(first.get("/api/shift/").status_code, 401)
+        self.assertIsNone(second.get("/api/session/").json()["user"])
+        self.assertEqual(second.post("/api/login/", credentials, content_type="application/json").status_code, 200)
+        self.assertEqual(second.get("/api/shift/").status_code, 200)
+
+    def test_reactivation_requires_fresh_login_and_preserves_open_shift(self):
+        self.operator.set_password(self.password)
+        self.operator.save(update_fields=["password"])
+        shift = Shift.objects.create(cashier=self.operator, opening_cash="500.00")
+        runtime = Client()
+        runtime.force_login(self.operator)
+        self.assertEqual(runtime.get("/api/shift/").json()["shift"]["id"], shift.pk)
+        self.client.force_login(self.admin)
+        path = f"{self.path}{self.operator.pk}/access/"
+
+        def change(action):
+            return self.client.post(path, {"action": action}, content_type="application/json")
+
+        self.assertEqual(change("delete").status_code, 400)
+        self.assertEqual(self.client.post(f"{self.path}{self.admin.pk}/access/", {"action": "deactivate"},
+                                          content_type="application/json").status_code, 404)
+        self.assertEqual(change("deactivate").json(), {"active": False})
+        revision = UserSessionVersion.objects.get(user=self.operator).version
+        self.assertEqual(change("deactivate").json(), {"active": False})
+        self.assertEqual(UserSessionVersion.objects.get(user=self.operator).version, revision)
+        credentials = {"username": self.operator.username, "password": self.password}
+        self.assertEqual(Client().post("/api/login/", credentials, content_type="application/json").status_code, 401)
+        self.assertEqual(change("activate").json(), {"active": True})
+        self.assertEqual(runtime.get("/api/shift/").status_code, 401)
+        self.assertEqual(runtime.post("/api/login/", credentials, content_type="application/json").status_code, 200)
+        self.assertEqual(runtime.get("/api/shift/").json()["shift"]["id"], shift.pk)

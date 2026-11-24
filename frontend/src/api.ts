@@ -16,6 +16,7 @@ export async function api<T>(path: string, csrf?: string, payload?: unknown): Pr
     body: JSON.stringify(payload),
   })
   const result = await response.json().catch(() => ({}))
+  if (response.status === 401 && path !== 'login/') window.location.reload()
   if (!response.ok) throw new ApiError(result.error ?? 'El servidor no está disponible. Intenta de nuevo.', response.status)
   return result as T
 }
