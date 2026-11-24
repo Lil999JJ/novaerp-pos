@@ -14,6 +14,7 @@ urlpatterns = [
     path("api/admin/users/<int:user_id>/roles/", accounts.change_roles),
     path("api/admin/users/<int:user_id>/access/", accounts.change_access),
     path("api/admin/users/<int:user_id>/recovery/", accounts.issue_recovery),
+    path("api/audit/", views.audit_history),
     path("api/password/recovery/<int:user_id>/", accounts.redeem_recovery),
     path("api/products/", views.products),
     path("api/products/import/", product_import.import_products),

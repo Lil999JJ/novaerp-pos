@@ -8,7 +8,8 @@ from django.db import IntegrityError, transaction
 from django.db.models import F, Sum
 from django.http import JsonResponse
 
-from .models import Payment, Product, ReturnLine, ReturnPayment, Sale, SaleReturn, Shift, StockMovement
+from .audit import record_audit
+from .models import AuditEvent, Payment, Product, ReturnLine, ReturnPayment, Sale, SaleReturn, Shift, StockMovement
 from .views import CENT, ZERO, body, endpoint, error, money, object_id, sales_visible_to, string
 
 
@@ -182,7 +183,8 @@ def sale_returns(request, sale_id):
             tax += line_tax
             lines.append(ReturnLine(original=original, quantity=quantity, tax=line_tax, restock=restock))
         total = money(subtotal + tax)
-        if any(voided for _, _, voided in payments.values()):
+        has_void = any(voided for _, _, voided in payments.values())
+        if has_void:
             if any(items.get(line.id, (0, False))[0] + returned.get(line.id, 0) != line.quantity
                    for line in sale.lines.all()):
                 return error("Para anular un pago pendiente, devuelve todas las unidades que queden en la venta.", 409)
@@ -226,4 +228,6 @@ def sale_returns(request, sale_id):
                 ))
         Product.objects.bulk_update(products, ["stock"])
         StockMovement.objects.bulk_create(movements)
+        action = AuditEvent.Action.PAYMENT_VOIDED if has_void else AuditEvent.Action.SALE_RETURNED
+        record_audit(action, request.user, sale.pk, f"Venta #{sale.pk}", f"Comprobante #{refund.pk} · RD$ {total:.2f}")
         return JsonResponse({"id": refund.id}, status=201)

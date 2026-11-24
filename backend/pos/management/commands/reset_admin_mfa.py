@@ -4,7 +4,8 @@ from django.contrib.auth.models import User
 from django.core.management.base import BaseCommand, CommandError
 from django.db import transaction
 
-from pos.models import AdministratorMFA, UserSessionVersion
+from pos.audit import record_audit
+from pos.models import AdministratorMFA, AuditEvent, UserSessionVersion
 
 
 class Command(BaseCommand):
@@ -22,4 +23,5 @@ class Command(BaseCommand):
         if not user or not AdministratorMFA.objects.filter(user=user).delete()[0]:
             raise CommandError("La cuenta indicada no tiene un autenticador configurado.")
         UserSessionVersion.objects.update_or_create(user=user, defaults={"version": uuid4()})
+        record_audit(AuditEvent.Action.MFA_RESET, None, user.pk, user.username)
         self.stdout.write(self.style.SUCCESS("Autenticador restablecido y sesiones revocadas."))

@@ -13,5 +13,5 @@ ROLE_PERMISSIONS = {
         "view_paymentreconciliation", "view_stockcount", "add_stockcount", "change_stockcount",
         "add_salereturn", "view_shift", *PURCHASING, *PURCHASING_WRITE,
     ],
-    "Auditoría": [*FINANCE, "view_quote", "view_stockcount", *PURCHASING],
+    "Auditoría": [*FINANCE, "view_quote", "view_stockcount", "view_auditevent", *PURCHASING],
 }

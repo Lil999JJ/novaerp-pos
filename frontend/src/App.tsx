@@ -17,13 +17,14 @@ import { ProductImport } from './ProductImport'
 import { UserManagement } from './UserManagement'
 import { PasswordRecoveryForm, type RecoveryLink } from './PasswordRecovery'
 import { AdminMfaSettings } from './AdminMfaSettings'
+import { AuditLog } from './AuditLog'
 import { ShiftClosingDocument, ShiftClosingsPage, type Shift } from './ShiftClosings'
 import { cashDirections, methods } from './payments'
 import './App.css'
 import './Register.css'
 
 type User = {
-  name: string; manage_users: boolean; mfa_enabled: boolean; manage_inventory: boolean; change_products: boolean; sell: boolean; view_sales: boolean; view_shift_closings: boolean
+  name: string; manage_users: boolean; mfa_enabled: boolean; manage_inventory: boolean; change_products: boolean; sell: boolean; view_sales: boolean; view_shift_closings: boolean; view_audit_log: boolean
   view_customers: boolean; add_customer: boolean; change_customer: boolean
   view_quotes: boolean; add_quote: boolean
   view_suppliers: boolean; add_supplier: boolean; change_supplier: boolean
@@ -46,7 +47,7 @@ type Receipt = SaleSummary & {
     pending: boolean; voided: boolean; cash_received: string | null; cash_change: string | null
   })[]
 }
-type Page = 'Caja' | 'Inventario' | 'Ventas' | 'Clientes' | 'Cotizaciones' | 'Compras' | 'Proveedores' | 'Conciliación' | 'Reportes' | 'Cierres de caja' | 'Reporte de inventario' | 'Usuarios' | 'Mi seguridad'
+type Page = 'Caja' | 'Inventario' | 'Ventas' | 'Clientes' | 'Cotizaciones' | 'Compras' | 'Proveedores' | 'Conciliación' | 'Reportes' | 'Cierres de caja' | 'Reporte de inventario' | 'Usuarios' | 'Mi seguridad' | 'Bitácora'
 type Checkout = {
   reference: string; payments: Payment[]; quote_id?: number; customer_id?: number
   items?: { product: number; quantity: number }[]
@@ -445,6 +446,7 @@ function App() {
     { title: 'Administración', items: [
       { label: 'Usuarios', icon: UsersRound, visible: user.manage_users },
       { label: 'Mi seguridad', icon: Landmark, visible: user.manage_users },
+      { label: 'Bitácora', icon: FileText, visible: user.view_audit_log },
     ] },
   ]
   const initials = user.name.trim().split(/\s+/).slice(0, 2).map((part) => part.charAt(0)).join('').toUpperCase()
@@ -574,6 +576,7 @@ function App() {
         {page === 'Reportes' && <SalesReportPage />}
         {page === 'Reporte de inventario' && user.view_movements && <InventoryReport />}
         {page === 'Usuarios' && user.manage_users && csrf && <UserManagement csrf={csrf} />}
+        {page === 'Bitácora' && user.view_audit_log && <AuditLog />}
         {page === 'Mi seguridad' && user.manage_users && csrf && <AdminMfaSettings csrf={csrf} enabled={user.mfa_enabled}
           onEnabled={() => setSession((current) => current?.user
             ? { ...current, user: { ...current.user, mfa_enabled: true } } : current)} />}

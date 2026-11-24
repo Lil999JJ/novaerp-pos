@@ -6,7 +6,7 @@ from django.contrib.auth.models import Permission, User
 from django.test import TestCase
 from django.utils import timezone
 
-from .models import Payment, Product, Sale, SaleReturn, Shift, StockMovement
+from .models import AuditEvent, Payment, Product, Sale, SaleReturn, Shift, StockMovement
 
 
 class SaleReturnTests(TestCase):
@@ -55,6 +55,10 @@ class SaleReturnTests(TestCase):
         self.assertEqual(self.post(path, payload).json(), response.json())
         self.assertEqual(self.post(path, {**payload, "reason": "Otra razón"}).status_code, 409)
         self.assertEqual(SaleReturn.objects.count(), 1)
+        event = AuditEvent.objects.get()
+        self.assertEqual(event.action, AuditEvent.Action.SALE_RETURNED)
+        self.assertEqual(event.actor_username, self.supervisor.username)
+        self.assertIn(f"Comprobante #{response.json()['id']}", event.detail)
         self.product.refresh_from_db()
         self.assertEqual(self.product.stock, 2)
         movement = StockMovement.objects.get(kind="return")
@@ -157,6 +161,7 @@ class SaleReturnTests(TestCase):
         self.assertEqual(self.post(path, payload).json(), response.json())
         self.assertEqual(SaleReturn.objects.count(), 1)
         self.assertEqual(self.client.get("/api/reconciliation/").json()["payments"], [])
+        self.assertEqual(AuditEvent.objects.get().action, AuditEvent.Action.PAYMENT_VOIDED)
         queue = self.client.get("/api/reconciliation/", {"status": "voided"}).json()["payments"]
         self.assertEqual(queue[0]["voided_return"], response.json()["id"])
         confirm = self.post(f"/api/reconciliation/{payment.id}/", {

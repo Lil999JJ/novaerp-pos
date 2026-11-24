@@ -14,11 +14,12 @@ from django.middleware.csrf import get_token
 from django.utils import timezone
 from django.utils.crypto import constant_time_compare
 
+from .audit import record_audit
 from .mfa import (
     ENROLLMENT, LOGIN_CHALLENGE, backup_digest, make_backup_codes, matching_step,
     pending_stage, read_secret, secret_cipher, stage_expiry,
 )
-from .models import AdministratorMFA, UserSessionVersion
+from .models import AdministratorMFA, AuditEvent, UserSessionVersion
 from .session_access import SESSION_VERSION_KEY, session_version
 from .views import body, endpoint, error, string, string_password, user_data
 
@@ -89,6 +90,7 @@ def finish_setup(request):
         version, _ = UserSessionVersion.objects.update_or_create(user=user, defaults={"version": uuid4()})
         request.session[SESSION_VERSION_KEY] = str(version.version)
         request.session.pop(ENROLLMENT, None)
+        record_audit(AuditEvent.Action.MFA_ENABLED, user, user.pk, user.username)
     return JsonResponse({"backup_codes": codes}, status=201)
 
 

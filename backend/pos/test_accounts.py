@@ -1,4 +1,4 @@
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 from io import StringIO
 
 from django.contrib.auth.models import Group, User
@@ -6,7 +6,7 @@ from django.core.management import call_command
 from django.test import Client, TestCase
 from django.utils import timezone
 
-from .models import PasswordRecovery, Shift, UserSessionVersion
+from .models import AuditEvent, PasswordRecovery, Shift, UserSessionVersion
 
 
 class AccountTests(TestCase):
@@ -24,6 +24,38 @@ class AccountTests(TestCase):
         payload = {"username": "cajero-sur", "first_name": "Ana", "last_name": "Pérez",
                    "password": self.password, "roles": ["Caja", "Inventario"]}
         return self.client.post(self.path, payload | changes, content_type="application/json")
+
+    def test_audit_role_sees_only_matching_events_and_never_recovery_credentials(self):
+        self.client.force_login(self.operator)
+        self.assertEqual(self.client.get("/api/audit/").status_code, 403)
+        self.client.force_login(self.admin)
+        role_url = f"{self.path}{self.operator.pk}/roles/"
+        for _ in range(2):
+            self.assertEqual(self.client.post(role_url, {"roles": ["Finanzas"]}, content_type="application/json").status_code, 200)
+        event = AuditEvent.objects.get(action=AuditEvent.Action.ROLES_CHANGED)
+        self.assertEqual(event.actor_user_id, self.admin.pk)
+        self.assertEqual(event.subject_id, self.operator.pk)
+        self.assertIn("Antes: Caja", event.detail)
+        self.assertIn("Después: Finanzas", event.detail)
+        AuditEvent.objects.filter(pk=event.pk).update(occurred_at=datetime(2026, 7, 2, 3, 59, tzinfo=UTC))
+        issue = self.client.post(f"{self.path}{self.operator.pk}/recovery/", {}, content_type="application/json")
+        token = issue.json()["fragment"].split("/")[-1]
+        AuditEvent.objects.filter(action=AuditEvent.Action.RECOVERY_ISSUED).update(
+            occurred_at=datetime(2026, 7, 2, 4, 0, tzinfo=UTC),
+        )
+        auditor = User.objects.create_user("auditor-prueba")
+        auditor.groups.add(Group.objects.get(name="Auditoría"))
+        self.client.force_login(auditor)
+        self.assertTrue(self.client.get("/api/session/").json()["user"]["view_audit_log"])
+        filters = {"start": "2026-07-02", "end": "2026-07-02", "actor": "ADMIN"}
+        response = self.client.get("/api/audit/", filters)
+        self.assertEqual(response.status_code, 200, response.json())
+        self.assertNotContains(response, token)
+        rows = response.json()["events"]
+        self.assertEqual([row["action"] for row in rows], [AuditEvent.Action.RECOVERY_ISSUED])
+        self.assertEqual(rows[0]["actor_username"], self.admin.username)
+        self.assertEqual(self.client.get("/api/audit/", {**filters, "action": "roles_changed"}).json()["events"], [])
+        self.assertEqual(self.client.post("/api/audit/", {}).status_code, 405)
 
     def test_creates_operational_account_with_validated_hashed_password_and_roles(self):
         self.client.force_login(self.admin)

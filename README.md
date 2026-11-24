@@ -107,6 +107,12 @@ ejecutar `manage.py reset_admin_mfa USUARIO --confirm` después de verificar la
 identidad. El comando revoca las sesiones y permite volver a activar MFA con
 otro autenticador.
 
+En **Administración → Bitácora**, Administración y el rol Auditoría pueden
+consultar cambios de cuentas, recuperaciones, MFA, devoluciones, anulaciones
+y ajustes aprobados de existencias. Los filtros usan la hora de Santo Domingo.
+El registro comienza después de aplicar la migración. Ejecuta `setup_roles`
+para actualizar el permiso del grupo Auditoría en una base existente.
+
 ## Despliegue
 
 La arquitectura prevista usa Cloudflare Pages para React, Render para Django

@@ -20,7 +20,7 @@ from django.middleware.csrf import get_token
 from django.utils import timezone
 
 from .mfa import LOGIN_CHALLENGE, pending_stage, stage_expiry
-from .models import AdministratorMFA, CashMovement, Customer, Payment, Product, Quote, QuoteLine, ReturnPayment, Sale, SaleLine, Shift, StockMovement
+from .models import AdministratorMFA, AuditEvent, CashMovement, Customer, Payment, Product, Quote, QuoteLine, ReturnPayment, Sale, SaleLine, Shift, StockMovement
 from .session_access import SESSION_VERSION_KEY, session_version
 
 CENT = Decimal("0.01")
@@ -98,6 +98,7 @@ def user_data(user):
         "sell": user.has_perm("pos.add_sale"),
         "view_sales": user.has_perm("pos.view_sale"),
         "view_shift_closings": user.has_perm("pos.view_shift"),
+        "view_audit_log": user.has_perm("pos.view_auditevent"),
         "view_customers": user.has_perm("pos.view_customer"),
         "add_customer": user.has_perm("pos.add_customer"),
         "change_customer": user.has_perm("pos.change_customer"),
@@ -645,6 +646,39 @@ def local_date_bounds(params):
         datetime.combine(start, time.min, local_zone) if start else None,
         datetime.combine(end + timedelta(days=1), time.min, local_zone) if end and end < date.max else None,
     )
+
+
+@endpoint("GET")
+def audit_history(request):
+    if not request.user.has_perm("pos.view_auditevent"):
+        return error("No tienes permiso para consultar la bitácora.", 403)
+    filters = request.GET
+    try:
+        start, stop = local_date_bounds(filters)
+    except ValueError as exc:
+        return error(str(exc))
+    action = filters.get("action", "")
+    if action and action not in AuditEvent.Action.values:
+        return error("Selecciona una acción válida.")
+    actor = string(filters.get("actor", ""), 150)
+    if "\x00" in actor:
+        return error("Escribe un usuario válido.")
+
+    events = AuditEvent.objects.order_by("-id")
+    if action:
+        events = events.filter(action=action)
+    if actor:
+        events = events.filter(actor_username__icontains=actor)
+    if start:
+        events = events.filter(occurred_at__gte=start)
+    if stop:
+        events = events.filter(occurred_at__lt=stop)
+    fields = ("id", "occurred_at", "action", "actor_username", "subject_id", "subject_label", "detail")
+    try:
+        page = Paginator(events.values(*fields), 50).page(filters.get("page", 1))
+    except InvalidPage:
+        return error("La página solicitada no es válida.")
+    return JsonResponse({"events": list(page), "actions": dict(AuditEvent.Action.choices), "has_next": page.has_next()})
 
 
 def sale_history(request):

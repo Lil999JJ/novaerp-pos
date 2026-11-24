@@ -5,7 +5,7 @@ from uuid import uuid4
 from django.contrib.auth.models import Permission, User
 from django.test import TestCase
 
-from .models import Product, StockCount, StockMovement
+from .models import AuditEvent, Product, StockCount, StockMovement
 
 
 class StockCountTests(TestCase):
@@ -143,6 +143,11 @@ class StockCountTests(TestCase):
         ))
         self.assertEqual(movement["actor__username"], supervisor.username)
         self.assertEqual(StockCount.objects.get(pk=count_id).created_by, self.user)
+        event = AuditEvent.objects.get()
+        self.assertEqual(event.action, AuditEvent.Action.STOCK_ADJUSTED)
+        self.assertEqual(event.actor_username, supervisor.username)
+        self.assertEqual(event.subject_id, self.product.pk)
+        self.assertIn("Existencias de 8 a 0", event.detail)
 
     def test_equal_and_rejected_counts_leave_inventory_intact(self):
         self.grant("view_stockmovement", "view_stockcount", "add_stockcount", "change_stockcount")

@@ -23,6 +23,33 @@ class AdministratorMFA(models.Model):
     locked_until = models.DateTimeField(null=True)
 
 
+class AuditEvent(models.Model):
+    class Action(models.TextChoices):
+        ACCOUNT_CREATED = "account_created", "Cuenta creada"
+        ROLES_CHANGED = "roles_changed", "Roles modificados"
+        ACCOUNT_ACTIVATED = "account_activated", "Cuenta reactivada"
+        ACCOUNT_DEACTIVATED = "account_deactivated", "Cuenta desactivada"
+        SESSIONS_REVOKED = "sessions_revoked", "Sesiones revocadas"
+        RECOVERY_ISSUED = "recovery_issued", "Enlace de recuperación generado"
+        PASSWORD_RECOVERED = "password_recovered", "Contraseña restablecida mediante enlace"
+        MFA_ENABLED = "mfa_enabled", "MFA activado"
+        MFA_RESET = "mfa_reset", "MFA restablecido desde la consola"
+        SALE_RETURNED = "sale_returned", "Devolución registrada"
+        PAYMENT_VOIDED = "payment_voided", "Anulación de venta con pago pendiente"
+        STOCK_ADJUSTED = "stock_adjusted", "Ajuste de existencias aplicado"
+
+    occurred_at = models.DateTimeField(auto_now_add=True, db_index=True)
+    action = models.CharField(max_length=24, choices=Action.choices)
+    actor_user_id = models.PositiveBigIntegerField(null=True)
+    actor_username = models.CharField(max_length=150, blank=True)
+    subject_id = models.PositiveBigIntegerField()
+    subject_label = models.CharField(max_length=150)
+    detail = models.CharField(max_length=450, blank=True)
+
+    class Meta:
+        indexes = [models.Index(fields=["action", "-id"], name="audit_action_recent_idx")]
+
+
 class Product(models.Model):
     sku = models.CharField(max_length=48, unique=True)
     name = models.CharField(max_length=140)

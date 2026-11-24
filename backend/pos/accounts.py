@@ -14,7 +14,8 @@ from django.http import JsonResponse
 from django.utils import timezone
 from django.utils.crypto import constant_time_compare, salted_hmac
 
-from .models import PasswordRecovery, UserSessionVersion
+from .audit import record_audit
+from .models import AuditEvent, PasswordRecovery, UserSessionVersion
 from .roles import ROLE_PERMISSIONS
 from .views import body, endpoint, error, string, string_password
 
@@ -83,6 +84,8 @@ def users(request):
         with transaction.atomic():
             user.save(force_insert=True)
             user.groups.add(*roles)
+            record_audit(AuditEvent.Action.ACCOUNT_CREATED, request.user, user.pk, user.username,
+                         "Roles: " + ", ".join(role.name for role in roles))
     except IntegrityError:
         return error("Ese nombre de usuario ya está registrado.", 409)
     return JsonResponse({"user": account_data(user, roles)}, status=201)
@@ -103,9 +106,13 @@ def change_roles(request, user_id):
         user = operational_users().select_for_update().filter(pk=user_id).first()
         if user is None:
             return error("No encontramos un usuario operativo con ese número.", 404)
-        previous = user.groups.filter(name__in=ROLE_PERMISSIONS).exclude(pk__in=[role.pk for role in roles])
-        user.groups.remove(*previous)
-        user.groups.add(*roles)
+        previous = list(user.groups.filter(name__in=ROLE_PERMISSIONS).order_by("name"))
+        before, after = [role.name for role in previous], [role.name for role in roles]
+        if before != after:
+            user.groups.remove(*(role for role in previous if role.name not in after))
+            user.groups.add(*roles)
+            record_audit(AuditEvent.Action.ROLES_CHANGED, request.user, user.pk, user.username,
+                         f"Antes: {', '.join(before) or 'Sin roles'} · Después: {', '.join(after)}")
     return JsonResponse({"user": account_data(user, roles)})
 
 
@@ -125,6 +132,12 @@ def change_access(request, user_id):
         if action == "revoke" or user.is_active != new_status:
             UserSessionVersion.objects.update_or_create(user=user, defaults={"version": uuid4()})
             PasswordRecovery.objects.filter(user=user).delete()
+            actions = {
+                "activate": AuditEvent.Action.ACCOUNT_ACTIVATED,
+                "deactivate": AuditEvent.Action.ACCOUNT_DEACTIVATED,
+                "revoke": AuditEvent.Action.SESSIONS_REVOKED,
+            }
+            record_audit(actions[action], request.user, user.pk, user.username)
         if user.is_active != new_status:
             user.is_active = new_status
             user.save(update_fields=["is_active"])
@@ -148,6 +161,7 @@ def issue_recovery(request, user_id):
         PasswordRecovery.objects.update_or_create(user=user, defaults={
             "token_digest": recovery_digest(user, token), "expires_at": expiry,
         })
+        record_audit(AuditEvent.Action.RECOVERY_ISSUED, request.user, user.pk, user.username)
     return JsonResponse({"fragment": f"recuperar/{user.pk}/{token}", "expires_at": expiry}, status=201)
 
 
@@ -178,6 +192,7 @@ def redeem_recovery(request, user_id):
         user.set_password(password)
         user.save(update_fields=["password"])
         recovery.delete()
+        record_audit(AuditEvent.Action.PASSWORD_RECOVERED, user, user.pk, user.username)
     if request.user.pk == user.pk:
         logout(request)
     return JsonResponse({"ok": True})

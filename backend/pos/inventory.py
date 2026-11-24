@@ -8,7 +8,8 @@ from django.db.models import Case, F, OuterRef, Q, Subquery, Value, When
 from django.http import JsonResponse, StreamingHttpResponse
 from django.utils import timezone
 
-from .models import Product, StockCount, StockMovement
+from .audit import record_audit
+from .models import AuditEvent, Product, StockCount, StockMovement
 from .views import body, endpoint, error, object_id, string
 
 
@@ -196,6 +197,8 @@ def review_count(request, product_id, count_id):
                     product=product, actor=request.user, kind=StockMovement.Kind.ADJUSTMENT,
                     delta=delta, balance=product.stock, stock_count=count,
                 )
+                record_audit(AuditEvent.Action.STOCK_ADJUSTED, request.user, product.pk, product.sku,
+                             f"Conteo #{count.pk} · Existencias de {count.expected_stock} a {product.stock}")
         count.status = status
         count.reviewed_by = request.user
         count.reviewed_at = timezone.now()
