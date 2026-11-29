@@ -12,6 +12,7 @@ import './Dashboard.css'
 import './ServicePortal.css'
 
 const statuses = { pending: 'Pendiente', working: 'En proceso', waiting: 'En espera', done: 'Finalizada' }
+type PortalStatus = keyof typeof statuses
 const priorities = { low: 'Baja', normal: 'Normal', high: 'Alta' }
 type Session = { csrf: string; mfa_required?: boolean; user: null | { name: string; mfa_setup_required: boolean } }
 type Client = { id: number; name: string; email: string; phone: string; document: string | null; address: string; active: boolean; user_id: number | null }
@@ -62,6 +63,70 @@ const date = (value: string) => new Date(value).toLocaleString('es-DO', { dateSt
 const currency = new Intl.NumberFormat('es-DO', { style: 'currency', currency: 'DOP' })
 const formValues = (form: HTMLFormElement) => Object.fromEntries(new FormData(form))
 
+const countFormat = new Intl.NumberFormat('es-DO')
+const localDay = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Santo_Domingo' })
+function dayKey(date: Date) {
+  const parts = Object.fromEntries(localDay.formatToParts(date).map(({ type, value }) => [type, value]))
+  return [parts.year, parts.month, parts.day].join('-')
+}
+
+const chartDay = new Intl.DateTimeFormat('es-DO', { day: 'numeric', month: 'short', timeZone: 'UTC' })
+
+function recentDays(requests: RequestRow[], today: string) {
+  const totals = new Map<string, number>()
+  for (const request of requests) {
+    const key = dayKey(new Date(request.created_at))
+    totals.set(key, (totals.get(key) ?? 0) + 1)
+  }
+  const end = new Date(today + 'T00:00:00Z')
+  return Array.from({ length: 7 }, (_, index) => {
+    const day = new Date(end)
+    day.setUTCDate(end.getUTCDate() - 6 + index)
+    const key = day.toISOString().slice(0, 10)
+    return { key, label: chartDay.format(day), total: totals.get(key) ?? 0 }
+  })
+}
+
+type ChartRow = { key: string; label: string; total: number; completed?: number }
+
+function BarChart({ title, rows, empty, comparison = false }: {
+  title: string; rows: ChartRow[]; empty: string; comparison?: boolean
+}) {
+  const maximum = rows.reduce((max, row) => Math.max(max, row.total), 0)
+  return <figure className="portal-bar-chart">
+    <figcaption>{title}</figcaption>
+    {maximum === 0 ? <p>{empty}</p> : <>
+      {comparison && <div className="portal-chart-legend" aria-hidden="true">
+        <span>Asignadas</span><span>Finalizadas</span>
+      </div>}
+      <ul>{rows.map(({ key, label, total, completed = 0 }) => <li key={key}>
+        <div className="portal-chart-value"><span>{label}</span>
+          <strong>{comparison
+            ? `${countFormat.format(total)} asignadas · ${countFormat.format(completed)} finalizadas`
+            : countFormat.format(total)}</strong></div>
+        <div className="portal-chart-track" aria-hidden="true">
+          <span style={{ width: total / maximum * 100 + '%' }} />
+          {comparison && <span className="portal-chart-completed" style={{ width: completed / maximum * 100 + '%' }} />}
+        </div>
+      </li>)}</ul>
+    </>}
+  </figure>
+}
+
+function RequestTrend({ days }: { days: ChartRow[] }) {
+  const maximum = Math.max(1, ...days.map((day) => day.total))
+  return <figure className="dashboard-chart portal-trend">
+    <figcaption><strong>Solicitudes de los últimos 7 días</strong></figcaption>
+    <ul className="portal-trend-days">{days.map(({ key, label, total }) => <li key={key}>
+      <span className="portal-trend-track" aria-hidden="true">
+        <span className="dashboard-chart-bar" style={{ bottom: 0, height: total / maximum * 100 + '%' }} />
+      </span>
+      <time dateTime={key}>{label}</time>
+      <strong>{countFormat.format(total)}</strong>
+    </li>)}</ul>
+  </figure>
+}
+
 function Field({ label, name, value, type = 'text', required = true, max = 140 }: {
   label: string; name: string; value?: string; type?: string; required?: boolean; max?: number
 }) {
@@ -78,9 +143,13 @@ export default function ServicePortal() {
   const [data, setData] = useState<Workspace>()
   const [page, setPage] = useState<Page>('Dashboard')
   const [theme, setTheme] = useState(readTheme)
-  const [dashboardDate] = useState(() => new Date().toLocaleDateString('es-DO', {
-    dateStyle: 'full', timeZone: 'America/Santo_Domingo',
-  }))
+  const [dashboardCalendar] = useState(() => {
+    const now = new Date()
+    return {
+      label: now.toLocaleDateString('es-DO', { dateStyle: 'full', timeZone: 'America/Santo_Domingo' }),
+      day: dayKey(now),
+    }
+  })
   const [menuOpen, setMenuOpen] = useState(false)
   const menu = useRef<HTMLDialogElement>(null)
   const heading = useRef<HTMLHeadingElement>(null)
@@ -349,7 +418,7 @@ export default function ServicePortal() {
       {!data && !error && <p className="empty" role="status">Cargando información.</p>}
       {data && page === 'Dashboard' && <div className="dashboard">
         <div className="dashboard-toolbar">
-          <p className="dashboard-date">{dashboardDate}</p>
+          <p className="dashboard-date">{dashboardCalendar.label}</p>
         </div>
         <div className="dashboard-layout">
           <section className="panel dashboard-sales">
@@ -357,9 +426,7 @@ export default function ServicePortal() {
               <div><h2>Solicitudes registradas</h2><strong className="dashboard-amount">{requests.length}</strong></div>
               <button type="button" className="dashboard-link" onClick={() => navigate('Solicitudes')}>Ver solicitudes<ArrowRight size={16} aria-hidden="true" /></button>
             </header>
-            <dl className="dashboard-cash-figures">
-              {statusCounts.map(({ key, label, total }) => <div key={key}><dt>{label}</dt><dd>{total}</dd></div>)}
-            </dl>
+            <RequestTrend days={recentDays(requests, dashboardCalendar.day)} />
           </section>
           <section className="panel dashboard-inventory">
             <header className="dashboard-section-head"><div><h2>Solicitudes recientes</h2></div></header>
@@ -369,6 +436,9 @@ export default function ServicePortal() {
                 <span className="work-status" data-status={row.status}>{statuses[row.status]}</span>
               </li>)}
             </ul> : <p className="dashboard-clear">Aún no hay solicitudes registradas.</p>}
+          </section>
+          <section className="panel">
+            <BarChart title="Solicitudes por estado" rows={statusCounts} empty="Aún no hay solicitudes para mostrar." />
           </section>
           {admin && <section className="panel dashboard-pending">
             <h2>Gestión de servicios</h2>
@@ -460,10 +530,26 @@ export default function ServicePortal() {
         <dl className="portal-kpis">{[['Clientes registrados', report.clients], ['Total de solicitudes', report.total],
           ['Pendientes', report.statuses.pending ?? 0], ['Finalizadas', report.statuses.done ?? 0]].map(([label, amount]) =>
           <div className="panel" key={label}><dt>{label}</dt><dd>{amount}</dd></div>)}</dl>
-        <section className="panel"><h2>Solicitudes por estado</h2>
-          {Object.entries(statuses).map(([key, label]) => <label className="portal-chart" key={key}>
-            <span>{label} · {report.statuses[key as keyof typeof statuses] ?? 0}</span>
-            <meter min={0} max={Math.max(report.total, 1)} value={report.statuses[key as keyof typeof statuses] ?? 0} /></label>)}</section>
+        <div className="portal-report-charts">
+          <section className="panel">
+            <BarChart title="Solicitudes por estado" empty="Aún no hay solicitudes para mostrar."
+              rows={Object.entries(statuses).map(([key, label]) => ({
+                key, label, total: report.statuses[key as PortalStatus] ?? 0,
+              }))} />
+          </section>
+          <section className="panel">
+            <BarChart title="Servicios más solicitados" empty="Aún no hay servicios solicitados."
+              rows={report.services.filter((entry) => entry.total > 0).slice(0, 8).map((entry) => ({
+                key: entry.name, label: entry.name, total: entry.total,
+              }))} />
+          </section>
+          <section className="panel">
+            <BarChart title="Rendimiento por empleado" empty="Aún no hay solicitudes asignadas." comparison
+              rows={report.employees.filter((entry) => entry.total > 0).slice(0, 8).map((entry, index) => ({
+                key: String(index), label: entry.name, total: entry.total, completed: entry.completed,
+              }))} />
+          </section>
+        </div>
         {list('Servicios más solicitados', ['Servicio', 'Solicitudes'], report.services.map((entry) => <tr key={entry.name}><td>{entry.name}</td><td>{entry.total}</td></tr>))}
         {list('Rendimiento por empleado', ['Empleado', 'Asignadas', 'Finalizadas'], report.employees.map((entry, index) =>
           <tr key={index}><td>{entry.name}</td><td>{entry.total}</td><td>{entry.completed}</td></tr>))}

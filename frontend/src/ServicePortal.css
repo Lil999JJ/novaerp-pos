@@ -47,9 +47,29 @@
 .portal-list h2 { margin-bottom: 12px; }
 .portal-list td:last-child { min-width: 130px; }
 .portal-list td button { float: none; margin: 2px; }
-.portal-chart { margin-top: 12px; }
-.portal-chart meter { width: 100%; height: 1.2em; accent-color: var(--app-accent); }
-.portal-chart meter::-webkit-meter-optimum-value { background: var(--app-accent); }
+.portal-report-charts {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr));
+  gap: 14px;
+  margin-bottom: 16px;
+}
+.portal-report-charts .panel { margin: 0; min-width: 0; }
+.portal-bar-chart { margin: 0; }
+.portal-bar-chart figcaption { margin-bottom: 12px; font-weight: 700; }
+.portal-bar-chart ul, .portal-trend-days { list-style: none; margin: 0; padding: 0; }
+.portal-bar-chart li + li { margin-top: 13px; }
+.portal-chart-value { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 4px 10px; margin-bottom: 5px; font-size: .85rem; }
+.portal-chart-value strong { font-variant-numeric: tabular-nums; }
+.portal-chart-track { position: relative; height: 9px; border-radius: 5px; background: var(--register-track); overflow: hidden; }
+.portal-chart-track span { display: block; height: 100%; border-radius: inherit; background: var(--app-accent); }
+.portal-chart-legend { display: flex; flex-wrap: wrap; gap: 5px 12px; margin-bottom: 12px; font-size: .8rem; color: var(--app-muted); }
+.portal-chart-legend span::before { content: ''; display: inline-block; width: 8px; height: 8px; margin-inline-end: 5px; border-radius: 2px; background: var(--app-accent); }
+.portal-chart-track .portal-chart-completed { position: absolute; inset: 0 auto 0 0; background: var(--register-warning-text); }
+.portal-chart-legend span + span::before { background: var(--register-warning-text); }
+.portal-trend-days { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 5px; margin-top: 12px; }
+.portal-trend-days li { display: grid; grid-template-rows: 82px auto auto; justify-items: center; gap: 4px; min-width: 0; font-size: .76rem; }
+.portal-trend-track { position: relative; width: 100%; border-bottom: 1px solid var(--app-line); }
+.portal-trend time { color: var(--app-muted); }
 
 @media (max-width: 425px) {
   .portal-access-fields { grid-template-columns: 1fr; }
