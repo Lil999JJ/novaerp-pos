@@ -6,6 +6,8 @@
 
 .portal-access-fields > label:nth-child(-n + 2) { grid-column: 1 / -1; }
 .portal-workspace h1:focus { outline: none; }
+.portal-workspace .heading { flex-wrap: wrap; }
+.portal-action { display: inline-flex; align-items: center; gap: 6px; }
 .portal-workspace .heading + label { margin-bottom: 14px; }
 
 .portal-fields {
@@ -14,9 +16,9 @@
   align-items: end;
   gap: 14px;
 }
-.portal-fields h2, .portal-wide { grid-column: 1 / -1; }
+.portal-wide { grid-column: 1 / -1; }
 .portal-fields textarea { min-height: 82px; }
-.portal-fields > button { justify-self: start; }
+.portal-fields .document-actions { justify-content: flex-end; padding-top: 4px; }
 
 .portal-filter { max-width: 380px; margin-bottom: 14px; }
 .portal-workspace .portal-check { display: flex; align-items: center; gap: 8px; min-height: 39px; }
@@ -34,7 +36,6 @@
 
 .portal-requests .panel { display: grid; gap: 12px; margin: 0; align-content: start; }
 .portal-requests p, .portal-list td { overflow-wrap: anywhere; }
-.portal-requests article > button { justify-self: start; }
 .portal-requests ol { margin: 0; padding-inline-start: 20px; }
 .portal-requests ol li + li { margin-top: 6px; }
 .portal-meta { font-size: .88rem; }
@@ -52,5 +53,5 @@
 
 @media (max-width: 425px) {
   .portal-access-fields { grid-template-columns: 1fr; }
-  .portal-fields > button { justify-self: stretch; }
+  .portal-fields .document-actions button { flex: 1 1 115px; }
 }

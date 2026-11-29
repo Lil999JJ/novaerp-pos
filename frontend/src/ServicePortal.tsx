@@ -1,7 +1,8 @@
-import { Activity, ArrowRight, Boxes, ChartNoAxesCombined, ClipboardList, LayoutDashboard, LogOut, Menu, Moon, Sun, UsersRound, Wrench, X } from 'lucide-react'
+import { Activity, ArrowRight, Boxes, ChartNoAxesCombined, ClipboardList, LayoutDashboard, LogOut, Menu, Moon, Plus, Sun, UsersRound, Wrench, X } from 'lucide-react'
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react'
 import { AccessLayout, AccessPassword, type AccessAppearance } from './AccessLayout'
 import { api, message } from './api'
+import { FloatingForm } from './FloatingForm'
 import { MfaSettings } from './MfaSettings'
 import { PasswordRecoveryForm } from './PasswordRecovery'
 import './App.css'
@@ -23,6 +24,13 @@ type Workspace = { role: 'admin' | 'employee' | 'client'; clients?: Client[]; em
   services: { name: string; total: number }[]; employees: { name: string; total: number; completed: number }[]
 } }
 type Page = 'Dashboard' | 'Solicitudes' | 'Clientes' | 'Empleados' | 'Servicios' | 'Reportes'
+const directories = {
+  Clientes: { endpoint: 'clients', create: 'Nuevo cliente', edit: 'Editar cliente' },
+  Empleados: { endpoint: 'employees', create: 'Nuevo empleado', edit: 'Editar empleado' },
+  Servicios: { endpoint: 'services', create: 'Nuevo servicio', edit: 'Editar servicio' },
+} as const
+
+type PortalForm = { kind: 'request' | 'directory'; id?: number }
 const prefix = 'services-portal/'
 const themeKey = 'novaerp.register-theme'
 const modules = [
@@ -67,7 +75,6 @@ export default function ServicePortal() {
     dateStyle: 'full', timeZone: 'America/Santo_Domingo',
   }))
   const [menuOpen, setMenuOpen] = useState(false)
-  const [formRevision, setFormRevision] = useState(0)
   const menu = useRef<HTMLDialogElement>(null)
   const heading = useRef<HTMLHeadingElement>(null)
   const [register, setRegister] = useState(false)
@@ -76,7 +83,7 @@ export default function ServicePortal() {
   const [busy, setBusy] = useState(false)
   const [search, setSearch] = useState('')
   const [statusFilter, setStatusFilter] = useState('')
-  const [editing, setEditing] = useState<number>()
+  const [form, setForm] = useState<PortalForm>()
   const [history, setHistory] = useState<{ id: number; rows: History[] }>()
   const [recoveryUrl, setRecoveryUrl] = useState('')
   const [recovery, setRecovery] = useState(() => location.hash.match(/^#recuperar\/(\d+)\/([\w-]{43})$/))
@@ -105,7 +112,7 @@ export default function ServicePortal() {
     const changed = nextPage !== page
     closeMenu()
     setPage(nextPage)
-    setEditing(undefined)
+    setForm(undefined)
     setHistory(undefined)
     setRecoveryUrl('')
     setError('')
@@ -155,10 +162,21 @@ export default function ServicePortal() {
   async function save(path: string, payload: unknown, confirmation: string) {
     await api(prefix + path, csrf, payload)
     setHistory(undefined)
-    setEditing(undefined)
-    setFormRevision((revision) => revision + 1)
+    setForm(undefined)
     setNotice(confirmation)
     setData(await api<Workspace>(prefix + 'workspace/'))
+  }
+
+  function openForm(nextForm: PortalForm) {
+    setError('')
+    setNotice('')
+    setRecoveryUrl('')
+    setForm(nextForm)
+  }
+
+  function closeForm() {
+    setForm(undefined)
+    setError('')
   }
 
   async function issueRecovery(id: number) {
@@ -168,7 +186,7 @@ export default function ServicePortal() {
   }
 
   function alerts() {
-    return <>{error && <p className="alert" role="alert">{error}</p>}{notice && <p className="notice" role="status">{notice}</p>}
+    return <>{error && !form && <p className="alert" role="alert">{error}</p>}{notice && <p className="notice" role="status">{notice}</p>}
       {recoveryUrl && <label>Enlace de recuperación<input value={recoveryUrl} readOnly onFocus={(event) => event.target.select()} /></label>}</>
   }
 
@@ -229,14 +247,16 @@ export default function ServicePortal() {
 
   const clients = data?.clients ?? []
   const employees = data?.employees ?? []
-  const client = clients.find((entry) => entry.id === editing)
-  const employee = employees.find((entry) => entry.id === editing)
-  const service = data?.services.find((entry) => entry.id === editing)
+  const directory = page === 'Clientes' || page === 'Empleados' || page === 'Servicios' ? directories[page] : undefined
+  const directoryId = form?.kind === 'directory' ? form.id : undefined
+  const client = page === 'Clientes' ? clients.find((entry) => entry.id === directoryId) : undefined
+  const employee = page === 'Empleados' ? employees.find((entry) => entry.id === directoryId) : undefined
+  const service = page === 'Servicios' ? data?.services.find((entry) => entry.id === directoryId) : undefined
   const report = data?.report
-  const directory = { Clientes: 'clients', Empleados: 'employees', Servicios: 'services' } as const
 
   const initials = user.name.trim().split(/\s+/).slice(0, 2).map((part) => part.charAt(0)).join('').toUpperCase()
   const requests = data?.requests ?? []
+  const editingRequest = form?.kind === 'request' ? requests.find((row) => row.id === form.id) : undefined
   const filteredRequests = requests.filter((row) => !statusFilter || row.status === statusFilter)
   const statusCounts = Object.entries(statuses).map(([key, label]) => ({
     key, label, total: requests.filter((request) => request.status === key).length,
@@ -297,7 +317,15 @@ export default function ServicePortal() {
       </dialog>
     </aside>
     <main key={page} className={'module-enter workspace operations-workspace portal-workspace' + (page === 'Dashboard' ? ' dashboard-workspace' : '')}>
-      <header className="heading"><h1 ref={heading} tabIndex={-1}>{page}</h1></header>
+      <header className="heading">
+        <h1 ref={heading} tabIndex={-1}>{page}</h1>
+        {data && page === 'Solicitudes' && data.role !== 'employee' &&
+          <button type="button" className="primary portal-action" aria-haspopup="dialog" disabled={busy}
+            onClick={() => openForm({ kind: 'request' })}><Plus size={17} aria-hidden="true" />Nueva solicitud</button>}
+        {admin && directory &&
+          <button type="button" className="primary portal-action" aria-haspopup="dialog" disabled={busy}
+            onClick={() => openForm({ kind: 'directory' })}><Plus size={17} aria-hidden="true" />{directory.create}</button>}
+      </header>
       {alerts()}
       {!data && !error && <p className="empty" role="status">Cargando información.</p>}
       {data && page === 'Dashboard' && <div className="dashboard">
@@ -338,18 +366,6 @@ export default function ServicePortal() {
         </div>
       </div>}
       {data && page === 'Solicitudes' && <>
-        {data.role !== 'employee' && <form className="panel portal-fields" key={formRevision} onSubmit={(event) => submit(event, (values) => save('requests/', {
-          ...values, client_id: Number(values.client_id), service_id: Number(values.service_id),
-        }, 'Solicitud registrada.'))}>
-          <h2>Nueva solicitud</h2>
-          {admin && <label>Cliente<select name="client_id" required defaultValue=""><option value="" disabled>Selecciona un cliente</option>
-            {clients.filter((entry) => entry.active).map((entry) => <option value={entry.id} key={entry.id}>{entry.name}</option>)}</select></label>}
-          <label>Servicio<select name="service_id" required defaultValue=""><option value="" disabled>Selecciona un servicio</option>
-            {data.services.map((entry) => <option value={entry.id} key={entry.id}>{entry.name} · {currency.format(Number(entry.price))}</option>)}</select></label>
-          <label>Prioridad<select name="priority" defaultValue="normal"><Options labels={priorities} /></select></label>
-          <label className="portal-wide">Descripción<textarea name="description" required maxLength={2000} /></label>
-          <button className="primary" disabled={busy}>Registrar solicitud</button>
-        </form>}
         <label className="portal-filter">Estado<select value={statusFilter} onChange={(event) => setStatusFilter(event.target.value)}>
           <option value="">Todos</option><Options labels={statuses} /></select></label>
         {filteredRequests.length === 0 && <p className="panel">No hay solicitudes para este filtro.</p>}
@@ -358,66 +374,36 @@ export default function ServicePortal() {
             <header className="dashboard-section-head"><h2>{row.service_name}</h2><span className="work-status" data-status={row.status}>{statuses[row.status]}</span></header>
             <p className="portal-meta">#{row.id} · {row.client_name} · {date(row.created_at)} · Prioridad {priorities[row.priority].toLowerCase()}</p>
             <p>{row.description}</p><p className="portal-meta">Responsable: {row.employee_name || 'Sin asignar'}</p>
-            {data.role !== 'client' && <form className="portal-fields" key={row.status + ':' + row.employee_id} onSubmit={(event) => submit(event, (values) =>
-              save(`requests/${row.id}/`, { status: values.status, employee_id: values.employee_id ? Number(values.employee_id) : null }, 'Solicitud actualizada.'))}>
-              <label>Estado<select name="status" defaultValue={row.status}><Options labels={statuses} /></select></label>
-              {admin && <label>Responsable<select name="employee_id" defaultValue={row.employee_id ?? ''}><option value="">Sin asignar</option>
-                {employees.filter((entry) => entry.available || entry.id === row.employee_id).map((entry) => <option key={entry.id} value={entry.id}>{entry.name}</option>)}</select></label>}
-              <button className="primary" disabled={busy}>Guardar cambios</button>
-            </form>}
-            <button type="button" disabled={busy} onClick={() => void run(async () => {
-              if (history?.id === row.id) { setHistory(undefined); return }
-              const result = await api<{ history: History[] }>(prefix + `requests/${row.id}/`)
-              setHistory({ id: row.id, rows: result.history })
-            })}>{history?.id === row.id ? 'Ocultar historial' : 'Ver historial'}</button>
+            <div className="document-actions">
+              {data.role !== 'client' && <button type="button" aria-haspopup="dialog" disabled={busy}
+                onClick={() => openForm({ kind: 'request', id: row.id })}>Editar solicitud</button>}
+              <button type="button" disabled={busy} onClick={() => void run(async () => {
+                if (history?.id === row.id) { setHistory(undefined); return }
+                const result = await api<{ history: History[] }>(prefix + `requests/${row.id}/`)
+                setHistory({ id: row.id, rows: result.history })
+              })}>{history?.id === row.id ? 'Ocultar historial' : 'Ver historial'}</button>
+            </div>
             {history?.id === row.id && <ol>{history.rows.map((entry, index) =>
               <li key={index}>{date(entry.created_at)} · {entry.previous ? statuses[entry.previous] + ' → ' : ''}{statuses[entry.current]} · {entry.actor_name || 'Administración'}</li>)}</ol>}
           </article>)}</div>
       </>}
       {admin && (page === 'Clientes' || page === 'Empleados' || page === 'Servicios') && <>
-        <form className="panel portal-fields" key={page + ':' + editing + ':' + formRevision} onSubmit={(event) => submit(event, (values) => {
-          const active = values.active === 'on'
-          if (client?.active && !active && !window.confirm('¿Desactivar este cliente?')) return Promise.resolve()
-          return save(`directory/${directory[page]}/`, { ...values, id: editing, active, available: values.available === 'on',
-            password: values['new-password'] }, 'Registro guardado.')
-        })}>
-          <h2>{editing ? 'Editar registro' : 'Nuevo registro'}</h2>
-          <Field label="Nombre" name="name" value={client?.name ?? employee?.name ?? service?.name} />
-          {page !== 'Servicios' && <Field label="Correo electrónico" name="email" type="email" max={150} value={client?.email ?? employee?.email} />}
-          {page === 'Clientes' && <>
-            <Field label="Identificación" name="document" value={client?.document ?? ''} max={11} required={false} />
-            <Field label="Teléfono" name="phone" value={client?.phone} max={32} required={false} />
-            <Field label="Dirección" name="address" value={client?.address} max={250} required={false} />
-            {client && <label className="portal-check"><input className="check-input" name="active" type="checkbox" defaultChecked={client.active} /> Cliente activo</label>}
-          </>}
-          {page === 'Empleados' && <>
-            <Field label="Especialidad" name="specialty" value={employee?.specialty} />
-            {!employee && <Field label="Contraseña inicial" name="new-password" type="password" max={128} />}
-            <label className="portal-check"><input className="check-input" name="available" type="checkbox" defaultChecked={employee?.available ?? true} /> Disponible para asignaciones</label>
-          </>}
-          {page === 'Servicios' && <>
-            <label>Precio (RD$)<input name="price" type="number" min="0" max="9999999999.99" step="0.01" defaultValue={service?.price} required /></label>
-            <label className="portal-wide">Descripción<textarea name="description" defaultValue={service?.description} maxLength={2000} /></label>
-          </>}
-          <button className="primary" disabled={busy}>Guardar</button>
-          {editing && <button type="button" onClick={() => setEditing(undefined)}>Cancelar edición</button>}
-        </form>
         {page === 'Clientes' && <>
           <label className="portal-filter">Buscar clientes<input type="search" placeholder="Nombre, identificación o teléfono" value={search} onChange={(event) => setSearch(event.target.value)} /></label>
           {list('Directorio de clientes', ['Nombre', 'Identificación', 'Teléfono', 'Estado', 'Acciones'], clients
             .filter((entry) => [entry.name, entry.document, entry.phone].some((value) => value?.toLowerCase().includes(search.trim().toLowerCase())))
             .map((entry) => <tr key={entry.id}><td>{entry.name}</td><td>{entry.document || '—'}</td><td>{entry.phone || '—'}</td><td>{entry.active ? 'Activo' : 'Inactivo'}</td>
-              <td><button type="button" onClick={() => setEditing(entry.id)}>Editar</button>{entry.user_id !== null &&
+              <td><button type="button" aria-haspopup="dialog" disabled={busy} onClick={() => openForm({ kind: 'directory', id: entry.id })}>Editar</button>{entry.user_id !== null &&
                 <button type="button" disabled={busy} onClick={() => void run(() => issueRecovery(entry.user_id!))}>Recuperación</button>}</td></tr>))}
         </>}
         {page === 'Empleados' && list('Directorio de empleados', ['Nombre', 'Especialidad', 'Disponibilidad', 'Asignaciones', 'Acciones'],
           employees.map((entry) => <tr key={entry.id}><td>{entry.name}</td><td>{entry.specialty}</td><td>{entry.available ? 'Disponible' : 'No disponible'}</td>
             <td>{data.requests.filter((row) => row.employee_id === entry.id).map((row) => `#${row.id} ${row.service_name}`).join(', ') || '—'}</td>
-            <td><button type="button" onClick={() => setEditing(entry.id)}>Editar</button>
+            <td><button type="button" aria-haspopup="dialog" disabled={busy} onClick={() => openForm({ kind: 'directory', id: entry.id })}>Editar</button>
               <button type="button" disabled={busy} onClick={() => void run(() => issueRecovery(entry.user_id))}>Recuperación</button></td></tr>))}
         {page === 'Servicios' && list('Catálogo de servicios', ['Servicio', 'Descripción', 'Precio', 'Acciones'],
           data.services.map((entry) => <tr key={entry.id}><td>{entry.name}</td><td>{entry.description || '—'}</td><td>{currency.format(Number(entry.price))}</td>
-            <td><button type="button" onClick={() => setEditing(entry.id)}>Editar</button></td></tr>))}
+            <td><button type="button" aria-haspopup="dialog" disabled={busy} onClick={() => openForm({ kind: 'directory', id: entry.id })}>Editar</button></td></tr>))}
       </>}
       {report && page === 'Reportes' && <>
         <dl className="portal-kpis">{[['Clientes registrados', report.clients], ['Total de solicitudes', report.total],
@@ -431,6 +417,75 @@ export default function ServicePortal() {
         {list('Rendimiento por empleado', ['Empleado', 'Asignadas', 'Finalizadas'], report.employees.map((entry, index) =>
           <tr key={index}><td>{entry.name}</td><td>{entry.total}</td><td>{entry.completed}</td></tr>))}
       </>}
+      {data && form?.kind === 'request' && <FloatingForm
+        title={editingRequest ? `Editar solicitud #${editingRequest.id}` : 'Nueva solicitud'}
+        onClose={closeForm} busy={busy} error={error}>
+        <form className="portal-fields" aria-busy={busy} onSubmit={(event) => submit(event, (values) => {
+          if (editingRequest) {
+            const employeeId = values.employee_id ? Number(values.employee_id) : null
+            return save(`requests/${editingRequest.id}/`, { status: values.status, employee_id: employeeId }, 'Solicitud actualizada.')
+          }
+          return save('requests/', {
+            ...values, client_id: Number(values.client_id), service_id: Number(values.service_id),
+          }, 'Solicitud registrada.')
+        })}>
+          {editingRequest ? <>
+            <label>Estado<select name="status" defaultValue={editingRequest.status}><Options labels={statuses} /></select></label>
+            {admin && <label>Responsable<select name="employee_id" defaultValue={editingRequest.employee_id ?? ''}>
+              <option value="">Sin asignar</option>
+              {employees.filter((entry) => entry.available || entry.id === editingRequest.employee_id).map((entry) =>
+                <option key={entry.id} value={entry.id}>{entry.name}</option>)}
+            </select></label>}
+          </> : <>
+            {admin && <label>Cliente<select name="client_id" required defaultValue="">
+              <option value="" disabled>Selecciona un cliente</option>
+              {clients.filter((entry) => entry.active).map((entry) => <option value={entry.id} key={entry.id}>{entry.name}</option>)}
+            </select></label>}
+            <label>Servicio<select name="service_id" required defaultValue="">
+              <option value="" disabled>Selecciona un servicio</option>
+              {data.services.map((entry) => <option value={entry.id} key={entry.id}>{entry.name} · {currency.format(Number(entry.price))}</option>)}
+            </select></label>
+            <label>Prioridad<select name="priority" defaultValue="normal"><Options labels={priorities} /></select></label>
+            <label className="portal-wide">Descripción<textarea name="description" required maxLength={2000} /></label>
+          </>}
+          <div className="document-actions portal-wide">
+            <button className="primary" disabled={busy}>{editingRequest ? 'Guardar cambios' : 'Registrar solicitud'}</button>
+            <button type="button" disabled={busy} onClick={closeForm}>Cancelar</button>
+          </div>
+        </form>
+      </FloatingForm>}
+      {admin && directory && form?.kind === 'directory' &&
+        <FloatingForm title={directoryId === undefined ? directory.create : directory.edit}
+          onClose={closeForm} busy={busy} error={error}>
+          <form className="portal-fields" aria-busy={busy} onSubmit={(event) => submit(event, (values) => {
+            const active = values.active === 'on'
+            if (client?.active && !active && !window.confirm('¿Desactivar este cliente?')) return Promise.resolve()
+            return save(`directory/${directory.endpoint}/`, { ...values, id: directoryId, active, available: values.available === 'on',
+              password: values['new-password'] }, 'Registro guardado.')
+          })}>
+            <Field label="Nombre" name="name" value={client?.name ?? employee?.name ?? service?.name} />
+            {page !== 'Servicios' && <Field label="Correo electrónico" name="email" type="email" max={150} value={client?.email ?? employee?.email} />}
+            {page === 'Clientes' && <>
+              <Field label="Identificación" name="document" value={client?.document ?? ''} max={11} required={false} />
+              <Field label="Teléfono" name="phone" value={client?.phone} max={32} required={false} />
+              <Field label="Dirección" name="address" value={client?.address} max={250} required={false} />
+              {client && <label className="portal-check"><input className="check-input" name="active" type="checkbox" defaultChecked={client.active} /> Cliente activo</label>}
+            </>}
+            {page === 'Empleados' && <>
+              <Field label="Especialidad" name="specialty" value={employee?.specialty} />
+              {!employee && <Field label="Contraseña inicial" name="new-password" type="password" max={128} />}
+              <label className="portal-check"><input className="check-input" name="available" type="checkbox" defaultChecked={employee?.available ?? true} /> Disponible para asignaciones</label>
+            </>}
+            {page === 'Servicios' && <>
+              <label>Precio (RD$)<input name="price" type="number" min="0" max="9999999999.99" step="0.01" defaultValue={service?.price} required /></label>
+              <label className="portal-wide">Descripción<textarea name="description" defaultValue={service?.description} maxLength={2000} /></label>
+            </>}
+            <div className="document-actions portal-wide">
+              <button className="primary" disabled={busy}>Guardar</button>
+              <button type="button" disabled={busy} onClick={closeForm}>Cancelar</button>
+            </div>
+          </form>
+        </FloatingForm>}
     </main>
   </div>
 }
