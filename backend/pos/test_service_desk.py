@@ -60,3 +60,32 @@ class ServicePortalTests(TestCase):
         }).status_code, 200)
         self.assertEqual(visitor.get(self.prefix + "workspace/").status_code, 403)
 
+
+    def test_administrators_can_change_roles_and_revoke_previous_sessions(self):
+        owner = User.objects.create_superuser("owner", "owner@example.org", self.password)
+        administrator = Client()
+        administrator.force_login(owner)
+        visitor = Client()
+        signup = self.post(visitor, "register/", {
+            "name": "Alex Ruiz", "email": "alex@example.org", "password": self.password,
+        })
+        self.assertEqual(signup.status_code, 201)
+        account = User.objects.get(username="alex@example.org")
+        visitor.force_login(account)
+        endpoint = f"accounts/{account.pk}/role/"
+
+        self.assertEqual(visitor.get(self.prefix + "accounts/").status_code, 403)
+        self.assertEqual(self.post(visitor, endpoint, {"role": "admin"}).status_code, 403)
+        self.assertEqual(self.post(administrator, endpoint, {"role": "employee"}).status_code, 409)
+        self.assertEqual(self.post(administrator, f"accounts/{owner.pk}/role/", {"role": "client"}).status_code, 403)
+
+        self.assertEqual(self.post(administrator, endpoint, {"role": "admin"}).status_code, 200)
+        self.assertEqual(visitor.get(self.prefix + "workspace/").status_code, 401)
+        listed = {row["id"]: row for row in administrator.get(self.prefix + "accounts/").json()["accounts"]}
+        self.assertEqual(listed[account.pk]["role"], "admin")
+        self.assertFalse(listed[owner.pk]["editable"])
+        self.assertEqual(self.post(administrator, endpoint, {"role": "client"}).status_code, 200)
+        account.refresh_from_db()
+        self.assertFalse(account.is_superuser)
+        self.assertFalse(account.is_staff)
+        self.assertTrue(ServiceClient.objects.filter(user=account).exists())

@@ -1,4 +1,6 @@
-from django.contrib.auth.models import User
+from uuid import uuid4
+
+from django.contrib.auth.models import Group, User
 from django.contrib.auth.password_validation import validate_password
 from django.core.exceptions import ValidationError
 from django.core.validators import validate_email
@@ -6,8 +8,13 @@ from django.db import IntegrityError, transaction
 from django.db.models import Count, F, Q
 from django.http import JsonResponse
 
-from .models import Customer, Service, ServiceClient, ServiceEmployee, ServiceRequest, ServiceStatusHistory
+from .audit import record_audit
+from .models import (
+    AuditEvent, Customer, PasswordRecovery, Service, ServiceClient, ServiceEmployee,
+    ServiceRequest, ServiceStatusHistory, UserSessionVersion,
+)
 from .rate_limits import allow, client_address
+from .session_access import SESSION_VERSION_KEY, session_version
 from .views import body, endpoint, error, money, string
 
 
@@ -36,14 +43,80 @@ def create_account(data):
     return user
 
 
+PORTAL_ROLE_GROUPS = {
+    "employee": "Portal académico - Empleado",
+    "client": "Portal académico - Cliente",
+}
+
+
 def permission(user):
+    if not user.is_active:
+        return ""
     if user.is_superuser:
         return "admin"
-    if ServiceEmployee.objects.filter(user=user).exists():
+    assigned = set(user.groups.filter(name__in=PORTAL_ROLE_GROUPS.values()).values_list("name", flat=True))
+    if PORTAL_ROLE_GROUPS["client"] not in assigned and ServiceEmployee.objects.filter(user=user).exists():
         return "employee"
-    if ServiceClient.objects.filter(user=user, active=True).exists():
+    if PORTAL_ROLE_GROUPS["employee"] not in assigned and ServiceClient.objects.filter(user=user, active=True).exists():
         return "client"
     return ""
+
+
+@endpoint("GET")
+def portal_accounts(request):
+    if permission(request.user) != "admin":
+        return error("Solo la administración puede gestionar roles.", 403)
+    users = User.objects.filter(
+        Q(is_superuser=True) | Q(serviceclient__isnull=False) | Q(serviceemployee__isnull=False),
+    ).order_by("first_name", "username")
+    return JsonResponse({"accounts": [
+        {"id": user.pk, "name": user.get_full_name() or user.username, "username": user.username,
+         "role": permission(user), "editable": user.is_active and user.pk != request.user.pk,
+         "client_profile": ServiceClient.objects.filter(user=user, active=True).exists(),
+         "employee_profile": ServiceEmployee.objects.filter(user=user).exists()}
+        for user in users
+    ]})
+
+
+@endpoint("POST")
+def change_portal_role(request, user_id):
+    if permission(request.user) != "admin":
+        return error("Solo la administración puede cambiar roles.", 403)
+    data = body(request)
+    if set(data) != {"role"} or data["role"] not in ("admin", "employee", "client"):
+        return error("Selecciona un rol válido.")
+    if request.user.pk == user_id:
+        return error("Tu propia cuenta no se puede modificar desde aquí.", 403)
+    role = data["role"]
+    with transaction.atomic():
+        locked = User.objects.select_for_update().filter(pk__in=(request.user.pk, user_id)).order_by("pk")
+        accounts = {user.pk: user for user in locked}
+        actor = accounts.get(request.user.pk)
+        user = accounts.get(user_id)
+        if (actor is None or permission(actor) != "admin"
+                or request.session.get(SESSION_VERSION_KEY) != session_version(actor.pk)):
+            return error("La sesión administrativa cambió. Vuelve a iniciar sesión.", 403)
+        if user is None or not user.is_active:
+            return error("La cuenta no está disponible.", 404)
+        has_client = ServiceClient.objects.filter(user=user, active=True).exists()
+        has_employee = ServiceEmployee.objects.filter(user=user).exists()
+        if not (user.is_superuser or has_client or has_employee):
+            return error("La cuenta no pertenece al portal.", 404)
+        if (role == "client" and not has_client) or (role == "employee" and not has_employee):
+            return error("La cuenta necesita un perfil activo del rol seleccionado.", 409)
+        previous = permission(user)
+        if previous != role:
+            assigned = list(user.groups.filter(name__in=PORTAL_ROLE_GROUPS.values()))
+            user.groups.remove(*assigned)
+            if role in PORTAL_ROLE_GROUPS:
+                group, _ = Group.objects.get_or_create(name=PORTAL_ROLE_GROUPS[role])
+                user.groups.add(group)
+            user.is_superuser = user.is_staff = role == "admin"
+            user.save(update_fields=["is_superuser", "is_staff"])
+            UserSessionVersion.objects.update_or_create(user=user, defaults={"version": uuid4()})
+            PasswordRecovery.objects.filter(user=user).delete()
+            record_audit(AuditEvent.Action.ROLES_CHANGED, actor, user.pk, user.username, f"{previous} → {role}")
+    return JsonResponse({"role": role})
 
 
 def client_data(data):

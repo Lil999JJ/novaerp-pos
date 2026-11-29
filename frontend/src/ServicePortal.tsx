@@ -1,4 +1,4 @@
-import { Activity, ArrowRight, Boxes, ChartNoAxesCombined, ClipboardList, LayoutDashboard, LogOut, Menu, Moon, Plus, Sun, UsersRound, Wrench, X } from 'lucide-react'
+import { Activity, ArrowRight, Boxes, ChartNoAxesCombined, ClipboardList, LayoutDashboard, LogOut, Menu, Moon, Plus, ShieldCheck, Sun, UsersRound, Wrench, X } from 'lucide-react'
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react'
 import { AccessLayout, AccessPassword, type AccessAppearance } from './AccessLayout'
 import { api, message } from './api'
@@ -23,14 +23,20 @@ type Workspace = { role: 'admin' | 'employee' | 'client'; clients?: Client[]; em
   clients: number; total: number; statuses: Partial<Record<keyof typeof statuses, number>>;
   services: { name: string; total: number }[]; employees: { name: string; total: number; completed: number }[]
 } }
-type Page = 'Dashboard' | 'Solicitudes' | 'Clientes' | 'Empleados' | 'Servicios' | 'Reportes'
+type Page = 'Roles' | 'Dashboard' | 'Solicitudes' | 'Clientes' | 'Empleados' | 'Servicios' | 'Reportes'
 const directories = {
   Clientes: { endpoint: 'clients', create: 'Nuevo cliente', edit: 'Editar cliente' },
   Empleados: { endpoint: 'employees', create: 'Nuevo empleado', edit: 'Editar empleado' },
   Servicios: { endpoint: 'services', create: 'Nuevo servicio', edit: 'Editar servicio' },
 } as const
 
-type PortalForm = { kind: 'request' | 'directory'; id?: number }
+const roleLabels = { admin: 'Administrador', employee: 'Empleado', client: 'Cliente' }
+type PortalRole = keyof typeof roleLabels
+type PortalAccount = {
+  id: number; name: string; username: string; role: PortalRole | ''; editable: boolean
+  client_profile: boolean; employee_profile: boolean
+}
+type PortalForm = { kind: 'request' | 'directory' | 'role'; id?: number }
 const prefix = 'services-portal/'
 const themeKey = 'novaerp.register-theme'
 const modules = [
@@ -40,6 +46,7 @@ const modules = [
   { label: 'Empleados', icon: UsersRound, adminOnly: true },
   { label: 'Servicios', icon: Wrench, adminOnly: true },
   { label: 'Reportes', icon: ChartNoAxesCombined, adminOnly: true },
+  { label: 'Roles', icon: ShieldCheck, adminOnly: true },
 ] as const satisfies readonly { label: Page; icon: typeof LayoutDashboard; adminOnly?: true }[]
 
 function readTheme(): AccessAppearance['theme'] {
@@ -84,6 +91,7 @@ export default function ServicePortal() {
   const [search, setSearch] = useState('')
   const [statusFilter, setStatusFilter] = useState('')
   const [form, setForm] = useState<PortalForm>()
+  const [accounts, setAccounts] = useState<PortalAccount[]>()
   const [history, setHistory] = useState<{ id: number; rows: History[] }>()
   const [recoveryUrl, setRecoveryUrl] = useState('')
   const [recovery, setRecovery] = useState(() => location.hash.match(/^#recuperar\/(\d+)\/([\w-]{43})$/))
@@ -125,6 +133,7 @@ export default function ServicePortal() {
   async function signOut() {
     setSession(await api('logout/', csrf, {}))
     setData(undefined)
+    setAccounts(undefined)
     navigate('Dashboard')
   }
 
@@ -142,6 +151,15 @@ export default function ServicePortal() {
       .catch((failure: unknown) => { if (live) setError(message(failure)) })
     return () => { live = false }
   }, [user])
+
+  useEffect(() => {
+    if (!admin || page !== 'Roles') return
+    let live = true
+    void api<{ accounts: PortalAccount[] }>(prefix + 'accounts/').then((result) => {
+      if (live) setAccounts(result.accounts)
+    }).catch((failure: unknown) => { if (live) setError(message(failure)) })
+    return () => { live = false }
+  }, [admin, page])
 
   async function run(action: () => Promise<void>) {
     if (busy) return
@@ -252,6 +270,7 @@ export default function ServicePortal() {
   const client = page === 'Clientes' ? clients.find((entry) => entry.id === directoryId) : undefined
   const employee = page === 'Empleados' ? employees.find((entry) => entry.id === directoryId) : undefined
   const service = page === 'Servicios' ? data?.services.find((entry) => entry.id === directoryId) : undefined
+  const roleAccount = form?.kind === 'role' ? accounts?.find((account) => account.id === form.id) : undefined
   const report = data?.report
 
   const initials = user.name.trim().split(/\s+/).slice(0, 2).map((part) => part.charAt(0)).join('').toUpperCase()
@@ -405,6 +424,38 @@ export default function ServicePortal() {
           data.services.map((entry) => <tr key={entry.id}><td>{entry.name}</td><td>{entry.description || '—'}</td><td>{currency.format(Number(entry.price))}</td>
             <td><button type="button" aria-haspopup="dialog" disabled={busy} onClick={() => openForm({ kind: 'directory', id: entry.id })}>Editar</button></td></tr>))}
       </>}
+      {admin && page === 'Roles' && <>
+        {!accounts && !error && <p className="empty" role="status">Cargando cuentas.</p>}
+        {accounts && list('Cuentas del portal', ['Nombre', 'Usuario', 'Rol', 'Acciones'], accounts.map((account) =>
+          <tr key={account.id}>
+            <td>{account.name}</td><td>{account.username}</td>
+            <td>{account.role ? roleLabels[account.role] : 'Sin acceso'}</td>
+            <td>{account.editable && <button type="button" aria-haspopup="dialog" disabled={busy}
+              onClick={() => openForm({ kind: 'role', id: account.id })}>Cambiar rol</button>}</td>
+          </tr>))}
+      </>}
+      {roleAccount && <FloatingForm title="Cambiar rol" onClose={closeForm} busy={busy} error={error}>
+        <form className="portal-fields" aria-busy={busy} onSubmit={(event) => submit(event, async (values) => {
+          if (values.role === roleAccount.role) { closeForm(); return }
+          const result = await api<{ role: PortalRole }>(prefix + `accounts/${roleAccount.id}/role/`, csrf, { role: values.role })
+          setAccounts((current) => current?.map((account) =>
+            account.id === roleAccount.id ? { ...account, role: result.role } : account))
+          setForm(undefined)
+          setNotice('Rol actualizado. La cuenta deberá iniciar sesión de nuevo.')
+        })}>
+          <p className="portal-wide">{roleAccount.name} · {roleAccount.username}</p>
+          <label>Rol<select name="role" required defaultValue={roleAccount.role}>
+            <option value="" disabled>Selecciona un rol</option>
+            <option value="admin">Administrador</option>
+            {roleAccount.employee_profile && <option value="employee">Empleado</option>}
+            {roleAccount.client_profile && <option value="client">Cliente</option>}
+          </select></label>
+          <div className="document-actions portal-wide">
+            <button className="primary" disabled={busy}>Guardar rol</button>
+            <button type="button" disabled={busy} onClick={closeForm}>Cancelar</button>
+          </div>
+        </form>
+      </FloatingForm>}
       {report && page === 'Reportes' && <>
         <dl className="portal-kpis">{[['Clientes registrados', report.clients], ['Total de solicitudes', report.total],
           ['Pendientes', report.statuses.pending ?? 0], ['Finalizadas', report.statuses.done ?? 0]].map(([label, amount]) =>

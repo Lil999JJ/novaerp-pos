@@ -58,6 +58,8 @@ urlpatterns = [
     path("api/receivables/<int:account_id>/", receivables.account_detail),
     path("api/services-portal/register/", service_desk.register),
     path("api/services-portal/workspace/", service_desk.workspace),
+    path("api/services-portal/accounts/", service_desk.portal_accounts),
+    path("api/services-portal/accounts/<int:user_id>/role/", service_desk.change_portal_role),
     path("api/services-portal/directory/<str:directory>/", service_desk.save_directory),
     path("api/services-portal/requests/", service_desk.create_request),
     path("api/services-portal/requests/<int:request_id>/", service_desk.request_detail),
