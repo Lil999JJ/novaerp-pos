@@ -510,3 +510,50 @@ class StockMovement(models.Model):
             ),
             models.UniqueConstraint(fields=["purchase_return", "product"], name="unique_purchase_return_stock"),
         ]
+
+class ServiceClient(models.Model):
+    customer = models.OneToOneField(Customer, on_delete=models.PROTECT)
+    user = models.OneToOneField(settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.PROTECT)
+    address = models.CharField(max_length=250, blank=True)
+    active = models.BooleanField(default=True)
+
+
+class ServiceEmployee(models.Model):
+    user = models.OneToOneField(settings.AUTH_USER_MODEL, on_delete=models.PROTECT)
+    specialty = models.CharField(max_length=140)
+    available = models.BooleanField(default=True)
+
+
+class Service(models.Model):
+    name = models.CharField(max_length=140, unique=True)
+    description = models.TextField(blank=True)
+    price = models.DecimalField(max_digits=12, decimal_places=2)
+
+
+class ServiceRequest(models.Model):
+    class Status(models.TextChoices):
+        PENDING = "pending", "Pendiente"
+        WORKING = "working", "En proceso"
+        WAITING = "waiting", "En espera"
+        DONE = "done", "Finalizada"
+
+    class Priority(models.TextChoices):
+        LOW = "low", "Baja"
+        NORMAL = "normal", "Normal"
+        HIGH = "high", "Alta"
+
+    client = models.ForeignKey(ServiceClient, on_delete=models.PROTECT)
+    service = models.ForeignKey(Service, on_delete=models.PROTECT)
+    employee = models.ForeignKey(ServiceEmployee, null=True, blank=True, on_delete=models.PROTECT)
+    description = models.TextField()
+    priority = models.CharField(max_length=10, choices=Priority.choices)
+    status = models.CharField(max_length=10, choices=Status.choices, default=Status.PENDING)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+
+class ServiceStatusHistory(models.Model):
+    request = models.ForeignKey(ServiceRequest, related_name="history", on_delete=models.PROTECT)
+    actor = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT)
+    previous = models.CharField(max_length=10, choices=ServiceRequest.Status.choices, blank=True)
+    current = models.CharField(max_length=10, choices=ServiceRequest.Status.choices)
+    created_at = models.DateTimeField(auto_now_add=True)
