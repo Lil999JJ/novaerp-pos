@@ -1,8 +1,13 @@
-import { useEffect, useState, type FormEvent, type ReactNode } from 'react'
+import { Activity, ArrowRight, Boxes, ChartNoAxesCombined, ClipboardList, LayoutDashboard, LogOut, Menu, Moon, Sun, UsersRound, Wrench, X } from 'lucide-react'
+import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react'
+import { AccessLayout, AccessPassword, type AccessAppearance } from './AccessLayout'
 import { api, message } from './api'
 import { MfaSettings } from './MfaSettings'
 import { PasswordRecoveryForm } from './PasswordRecovery'
 import './App.css'
+import './Register.css'
+import './Operations.css'
+import './Dashboard.css'
 import './ServicePortal.css'
 
 const statuses = { pending: 'Pendiente', working: 'En proceso', waiting: 'En espera', done: 'Finalizada' }
@@ -17,8 +22,27 @@ type Workspace = { role: 'admin' | 'employee' | 'client'; clients?: Client[]; em
   clients: number; total: number; statuses: Partial<Record<keyof typeof statuses, number>>;
   services: { name: string; total: number }[]; employees: { name: string; total: number; completed: number }[]
 } }
-type Page = 'Solicitudes' | 'Clientes' | 'Empleados' | 'Servicios' | 'Reportes'
+type Page = 'Dashboard' | 'Solicitudes' | 'Clientes' | 'Empleados' | 'Servicios' | 'Reportes'
 const prefix = 'services-portal/'
+const themeKey = 'novaerp.register-theme'
+const modules = [
+  { label: 'Dashboard', icon: LayoutDashboard },
+  { label: 'Solicitudes', icon: ClipboardList },
+  { label: 'Clientes', icon: UsersRound, adminOnly: true },
+  { label: 'Empleados', icon: UsersRound, adminOnly: true },
+  { label: 'Servicios', icon: Wrench, adminOnly: true },
+  { label: 'Reportes', icon: ChartNoAxesCombined, adminOnly: true },
+] as const satisfies readonly { label: Page; icon: typeof LayoutDashboard; adminOnly?: true }[]
+
+function readTheme(): AccessAppearance['theme'] {
+  try {
+    const theme = window.localStorage.getItem(themeKey)
+    if (theme === 'light' || theme === 'dark') return theme
+  } catch {
+    // The system preference still works when browser storage is unavailable.
+  }
+  return window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'
+}
 const date = (value: string) => new Date(value).toLocaleString('es-DO', { dateStyle: 'medium', timeStyle: 'short' })
 const currency = new Intl.NumberFormat('es-DO', { style: 'currency', currency: 'DOP' })
 const formValues = (form: HTMLFormElement) => Object.fromEntries(new FormData(form))
@@ -37,7 +61,15 @@ function Options({ labels }: { labels: Record<string, string> }) {
 export default function ServicePortal() {
   const [session, setSession] = useState<Session>()
   const [data, setData] = useState<Workspace>()
-  const [page, setPage] = useState<Page>('Solicitudes')
+  const [page, setPage] = useState<Page>('Dashboard')
+  const [theme, setTheme] = useState(readTheme)
+  const [dashboardDate] = useState(() => new Date().toLocaleDateString('es-DO', {
+    dateStyle: 'full', timeZone: 'America/Santo_Domingo',
+  }))
+  const [menuOpen, setMenuOpen] = useState(false)
+  const [formRevision, setFormRevision] = useState(0)
+  const menu = useRef<HTMLDialogElement>(null)
+  const heading = useRef<HTMLHeadingElement>(null)
   const [register, setRegister] = useState(false)
   const [notice, setNotice] = useState('')
   const [error, setError] = useState('')
@@ -52,6 +84,42 @@ export default function ServicePortal() {
   const csrf = session?.csrf
   const user = session?.user
   const admin = data?.role === 'admin'
+  const appearance: AccessAppearance = {
+    theme,
+    artworkText: ['Soporte técnico', 'y solicitudes.'],
+    onThemeChange(nextTheme) {
+      setTheme(nextTheme)
+      try { window.localStorage.setItem(themeKey, nextTheme) } catch { /* Theme remains active for this visit. */ }
+    },
+  }
+
+  function closeMenu(withMotion = false) {
+    const dialog = menu.current
+    if (!dialog?.open) return
+    dialog.classList.toggle('with-motion', withMotion)
+    dialog.close()
+    setMenuOpen(false)
+  }
+
+  function navigate(nextPage: Page) {
+    const changed = nextPage !== page
+    closeMenu()
+    setPage(nextPage)
+    setEditing(undefined)
+    setHistory(undefined)
+    setRecoveryUrl('')
+    setError('')
+    setNotice('')
+    setSearch('')
+    setStatusFilter('')
+    if (changed) requestAnimationFrame(() => heading.current?.focus())
+  }
+
+  async function signOut() {
+    setSession(await api('logout/', csrf, {}))
+    setData(undefined)
+    navigate('Dashboard')
+  }
 
   useEffect(() => {
     let live = true
@@ -86,10 +154,11 @@ export default function ServicePortal() {
 
   async function save(path: string, payload: unknown, confirmation: string) {
     await api(prefix + path, csrf, payload)
-    setData(await api<Workspace>(prefix + 'workspace/'))
     setHistory(undefined)
     setEditing(undefined)
+    setFormRevision((revision) => revision + 1)
     setNotice(confirmation)
+    setData(await api<Workspace>(prefix + 'workspace/'))
   }
 
   async function issueRecovery(id: number) {
@@ -99,22 +168,22 @@ export default function ServicePortal() {
   }
 
   function alerts() {
-    return <>{error && <p className="portal-error" role="alert">{error}</p>}{notice && <p className="portal-notice" role="status">{notice}</p>}
+    return <>{error && <p className="alert" role="alert">{error}</p>}{notice && <p className="notice" role="status">{notice}</p>}
       {recoveryUrl && <label>Enlace de recuperación<input value={recoveryUrl} readOnly onFocus={(event) => event.target.select()} /></label>}</>
   }
 
   if (recovery) return <PasswordRecoveryForm recovery={{ userId: recovery[1], token: recovery[2] }} csrf={csrf}
-    sessionError={error} appearance={{ theme: 'light', onThemeChange: () => undefined }}
+    sessionError={error} appearance={appearance}
     onReturn={() => { window.history.replaceState(null, '', location.pathname); setRecovery(null) }} />
 
-  if (!user || user.mfa_setup_required) return <main className="portal-auth">
-    <section className="portal-intro"><strong>NovaERP Servicios</strong><h1>Soporte tecnológico en un solo lugar</h1>
-      <p>Registra solicitudes, consulta su avance y revisa el historial de cada servicio.</p></section>
-    <section className="portal-access">
-      {user?.mfa_setup_required && csrf ? <>
-        <MfaSettings csrf={csrf} enabled={false} onEnabled={() => void run(async () => setSession(await api('session/')))} />
-        <button type="button" onClick={() => void run(async () => setSession(await api('logout/', csrf, {})))}>Cerrar sesión</button>
-      </> : <form key={session?.mfa_required ? 'mfa' : String(register)} onSubmit={(event) => submit(event, async (values) => {
+  if (!user || user.mfa_setup_required) return <AccessLayout {...appearance}>
+    {user?.mfa_setup_required && csrf ? <section className="access-form">
+      <header><h1>Protege tu cuenta</h1><p>Configura la verificación en dos pasos para acceder al sistema.</p></header>
+      {alerts()}
+      <MfaSettings csrf={csrf} enabled={false} onEnabled={() => void run(async () => setSession(await api('session/')))} />
+      <button type="button" disabled={busy} onClick={() => void run(signOut)}>Cerrar sesión</button>
+    </section> : <form className="access-form" key={session?.mfa_required ? 'mfa' : String(register)}
+      aria-busy={busy} onSubmit={(event) => submit(event, async (values) => {
         if (session?.mfa_required) setSession(await api('mfa/verify/', csrf, values))
         else if (register) {
           await api(prefix + 'register/', csrf, { ...values, password: values['new-password'] })
@@ -122,23 +191,40 @@ export default function ServicePortal() {
           setNotice('Cuenta registrada. Ya puedes iniciar sesión.')
         } else setSession(await api('login/', csrf, values))
       })}>
-        <h2>{session?.mfa_required ? 'Verifica tu identidad' : register ? 'Crea tu cuenta de cliente' : 'Inicia sesión'}</h2>
-        {session?.mfa_required ? <Field label="Código del autenticador o de respaldo" name="code" max={32} /> : register ? <>
-          <Field label="Nombre completo" name="name" /><Field label="Correo electrónico" name="email" type="email" max={150} />
-          <Field label="Identificación" name="document" required={false} max={11} /><Field label="Teléfono" name="phone" type="tel" max={32} required={false} />
-          <Field label="Dirección" name="address" max={250} required={false} /><Field label="Contraseña" name="new-password" type="password" max={128} />
-        </> : <><Field label="Correo o usuario" name="username" max={150} /><Field label="Contraseña" name="password" type="password" max={1024} /></>}
-        <button className="portal-primary" disabled={busy || !session}>{session?.mfa_required ? 'Verificar' : register ? 'Registrarme' : 'Entrar'}</button>
-        {session?.mfa_required ? <button type="button" disabled={busy} onClick={() => void run(async () => setSession(await api('mfa/cancel/', csrf, {})))}>Volver</button> :
-          <button type="button" onClick={() => { setRegister(!register); setError(''); setNotice('') }}>{register ? 'Ya tengo cuenta' : 'Crear cuenta'}</button>}
-        {!register && !session?.mfa_required && <p>Si olvidaste tu contraseña, solicita un enlace a Administración.</p>}
-      </form>}
+      <header>
+        <h1>{session?.mfa_required ? 'Verifica tu identidad' : register ? 'Crea tu cuenta' : 'Inicia sesión'}</h1>
+        <p>{session?.mfa_required ? 'Usa tu app de autenticación o un código de respaldo.' :
+          register ? 'Regístrate para solicitar servicios y consultar su avance.' : 'Ingresa tus credenciales para acceder a NovaERP Servicios.'}</p>
+      </header>
+      {session?.mfa_required ? <label>Código del autenticador o de respaldo
+        <input name="code" required maxLength={32} autoComplete="one-time-code" />
+      </label> : register ? <div className="portal-access-fields">
+        <Field label="Nombre completo" name="name" /><Field label="Correo electrónico" name="email" type="email" max={150} />
+        <Field label="Identificación" name="document" required={false} max={11} /><Field label="Teléfono" name="phone" type="tel" max={32} required={false} />
+        <Field label="Dirección" name="address" max={250} required={false} /><Field label="Contraseña" name="new-password" type="password" max={128} />
+      </div> : <>
+        <label>Usuario<input name="username" autoComplete="username" autoCapitalize="none" spellCheck={false} maxLength={150} required /></label>
+        <AccessPassword />
+      </>}
       {alerts()}
-    </section>
-  </main>
+      <button className="primary" disabled={busy || !session}>
+        {session?.mfa_required ? 'Verificar' : register ? 'Registrarme' : 'Entrar'}
+      </button>
+      {session?.mfa_required ? <button type="button" disabled={busy} onClick={() => void run(async () => setSession(await api('mfa/cancel/', csrf, {})))}>Volver</button> :
+        <button type="button" disabled={busy} onClick={() => { setRegister(!register); setError(''); setNotice('') }}>{register ? 'Ya tengo cuenta' : 'Crear cuenta'}</button>}
+      {!register && !session?.mfa_required && <p className="access-help">Si olvidaste tu contraseña, solicita un enlace a Administración.</p>}
+    </form>}
+  </AccessLayout>
 
   function list(title: string, headings: string[], children: ReactNode) {
-    return <div className="portal-table-wrap"><table><caption>{title}</caption><thead><tr>{headings.map((heading) => <th key={heading} scope="col">{heading}</th>)}</tr></thead><tbody>{children}</tbody></table></div>
+    return <section className="panel portal-list workbench-list">
+      <h2>{title}</h2>
+      <div className="table-wrap"><table aria-label={title}>
+        <thead><tr>{headings.map((column) => <th key={column} scope="col">{column}</th>)}</tr></thead>
+        <tbody>{children}{Array.isArray(children) && children.length === 0 &&
+          <tr><td colSpan={headings.length}><p className="empty">No hay registros para mostrar.</p></td></tr>}</tbody>
+      </table></div>
+    </section>
   }
 
   const clients = data?.clients ?? []
@@ -149,18 +235,110 @@ export default function ServicePortal() {
   const report = data?.report
   const directory = { Clientes: 'clients', Empleados: 'employees', Servicios: 'services' } as const
 
-  return <div className="service-portal">
-    <header className="portal-bar"><strong>NovaERP Servicios</strong><div>{user.name} <button type="button" disabled={busy}
-      onClick={() => void run(async () => { setSession(await api('logout/', csrf, {})); setData(undefined); setRecoveryUrl(''); setNotice(''); setEditing(undefined); setHistory(undefined); setSearch(''); setStatusFilter(''); setPage('Solicitudes') })}>Salir</button></div></header>
-    {data && <nav aria-label="Secciones">{(admin ? ['Solicitudes', 'Clientes', 'Empleados', 'Servicios', 'Reportes'] as const : ['Solicitudes'] as const)
-      .map((tab) => <button type="button" aria-current={page === tab ? 'page' : undefined} key={tab} onClick={() => {
-        setPage(tab); setEditing(undefined); setRecoveryUrl(''); setError(''); setNotice(''); setSearch('')
-      }}>{tab}</button>)}</nav>}
-    <main className="portal-main">
-      <h1>{page}</h1>{alerts()}
-      {!data && !error && <p role="status">Cargando información…</p>}
+  const initials = user.name.trim().split(/\s+/).slice(0, 2).map((part) => part.charAt(0)).join('').toUpperCase()
+  const requests = data?.requests ?? []
+  const filteredRequests = requests.filter((row) => !statusFilter || row.status === statusFilter)
+  const statusCounts = Object.entries(statuses).map(([key, label]) => ({
+    key, label, total: requests.filter((request) => request.status === key).length,
+  }))
+
+  return <div className="shell" data-theme={theme}>
+    <aside className="sidebar">
+      <div className="sidebar-head">
+        <button className="app-menu-trigger" type="button" aria-label="Módulos" aria-haspopup="dialog"
+          aria-expanded={menuOpen} aria-controls="app-menu" onClick={(event) => {
+            const dialog = menu.current
+            if (!dialog || dialog.open) return
+            dialog.classList.toggle('with-motion', event.detail > 0)
+            dialog.showModal()
+            setMenuOpen(true)
+          }}><Menu size={19} aria-hidden="true" /><span>Módulos</span></button>
+        <div className="brand"><span className="brand-mark"><Boxes size={21} aria-hidden="true" /></span> NovaERP
+          <span className="app-brand-page">{page}</span>
+        </div>
+        <div className="app-themes" role="group" aria-label="Apariencia">
+          <button type="button" aria-label="Modo claro" aria-pressed={theme === 'light'} onClick={() => appearance.onThemeChange('light')}>
+            <Sun size={15} aria-hidden="true" />Claro
+          </button>
+          <button type="button" aria-label="Modo oscuro" aria-pressed={theme === 'dark'} onClick={() => appearance.onThemeChange('dark')}>
+            <Moon size={15} aria-hidden="true" />Oscuro
+          </button>
+        </div>
+      </div>
+      <dialog ref={menu} className="app-drawer" id="app-menu" aria-labelledby="app-menu-title"
+        onClose={() => setMenuOpen(false)}
+        onCancel={(event) => event.currentTarget.classList.remove('with-motion')}
+        onClick={(event) => {
+          if (event.target !== event.currentTarget) return
+          const bounds = event.currentTarget.getBoundingClientRect()
+          if (event.clientX < bounds.left || event.clientX >= bounds.right) closeMenu()
+        }}>
+        <div className="app-drawer-header">
+          <h2 id="app-menu-title">Módulos</h2>
+          <button type="button" autoFocus aria-label="Cerrar menú" onClick={(event) => closeMenu(event.detail > 0)}>
+            <X size={19} aria-hidden="true" />
+          </button>
+        </div>
+        <nav aria-label="Módulos">
+          <div className="nav-group">
+            <p>Operación</p>
+            {modules.filter((item) => !('adminOnly' in item) || admin).map(({ label, icon: Icon }) =>
+              <button type="button" key={label} aria-current={page === label ? 'page' : undefined} onClick={() => navigate(label)}>
+                <Icon size={18} aria-hidden="true" />{label}
+              </button>)}
+          </div>
+        </nav>
+        <div className="account">
+          <div className="account-user"><span aria-hidden="true">{initials}</span><strong>{user.name}</strong></div>
+          <button type="button" disabled={busy} aria-label="Cerrar sesión" title="Cerrar sesión" onClick={() => void run(signOut)}>
+            <LogOut size={18} aria-hidden="true" />
+          </button>
+        </div>
+      </dialog>
+    </aside>
+    <main key={page} className={'module-enter workspace operations-workspace portal-workspace' + (page === 'Dashboard' ? ' dashboard-workspace' : '')}>
+      <header className="heading"><h1 ref={heading} tabIndex={-1}>{page}</h1></header>
+      {alerts()}
+      {!data && !error && <p className="empty" role="status">Cargando información.</p>}
+      {data && page === 'Dashboard' && <div className="dashboard">
+        <div className="dashboard-toolbar">
+          <p className="dashboard-date">{dashboardDate}</p>
+        </div>
+        <div className="dashboard-layout">
+          <section className="panel dashboard-sales">
+            <header className="dashboard-section-head">
+              <div><h2>Solicitudes registradas</h2><strong className="dashboard-amount">{requests.length}</strong></div>
+              <button type="button" className="dashboard-link" onClick={() => navigate('Solicitudes')}>Ver solicitudes<ArrowRight size={16} aria-hidden="true" /></button>
+            </header>
+            <dl className="dashboard-cash-figures">
+              {statusCounts.map(({ key, label, total }) => <div key={key}><dt>{label}</dt><dd>{total}</dd></div>)}
+            </dl>
+          </section>
+          <section className="panel dashboard-inventory">
+            <header className="dashboard-section-head"><div><h2>Solicitudes recientes</h2></div></header>
+            {requests.length > 0 ? <ul className="dashboard-stock-list">
+              {requests.slice(0, 5).map((row) => <li key={row.id}>
+                <span><strong>{row.service_name}</strong><small>#{row.id} · {date(row.created_at)}</small></span>
+                <span className="work-status" data-status={row.status}>{statuses[row.status]}</span>
+              </li>)}
+            </ul> : <p className="dashboard-clear">Aún no hay solicitudes registradas.</p>}
+          </section>
+          {admin && <section className="panel dashboard-pending">
+            <h2>Gestión de servicios</h2>
+            <ul>{([
+              { label: 'Clientes', total: clients.length, icon: UsersRound },
+              { label: 'Empleados', total: employees.length, icon: Activity },
+              { label: 'Servicios', total: data.services.length, icon: Wrench },
+            ] as const).map(({ label, total, icon: Icon }) => <li key={label}>
+              <button type="button" onClick={() => navigate(label)}>
+                <Icon size={17} aria-hidden="true" /><span>{label}</span><strong>{total}</strong><ArrowRight size={15} aria-hidden="true" />
+              </button>
+            </li>)}</ul>
+          </section>}
+        </div>
+      </div>}
       {data && page === 'Solicitudes' && <>
-        {data.role !== 'employee' && <form className="portal-card portal-fields" onSubmit={(event) => submit(event, (values) => save('requests/', {
+        {data.role !== 'employee' && <form className="panel portal-fields" key={formRevision} onSubmit={(event) => submit(event, (values) => save('requests/', {
           ...values, client_id: Number(values.client_id), service_id: Number(values.service_id),
         }, 'Solicitud registrada.'))}>
           <h2>Nueva solicitud</h2>
@@ -170,14 +348,14 @@ export default function ServicePortal() {
             {data.services.map((entry) => <option value={entry.id} key={entry.id}>{entry.name} · {currency.format(Number(entry.price))}</option>)}</select></label>
           <label>Prioridad<select name="priority" defaultValue="normal"><Options labels={priorities} /></select></label>
           <label className="portal-wide">Descripción<textarea name="description" required maxLength={2000} /></label>
-          <button className="portal-primary" disabled={busy}>Registrar solicitud</button>
+          <button className="primary" disabled={busy}>Registrar solicitud</button>
         </form>}
         <label className="portal-filter">Estado<select value={statusFilter} onChange={(event) => setStatusFilter(event.target.value)}>
           <option value="">Todos</option><Options labels={statuses} /></select></label>
-        {data.requests.filter((row) => !statusFilter || row.status === statusFilter).length === 0 && <p>No hay solicitudes para este filtro.</p>}
-        <div className="portal-requests">{data.requests.filter((row) => !statusFilter || row.status === statusFilter).map((row) =>
-          <article className="portal-card" key={row.id}>
-            <header><h2>{row.service_name}</h2><span className="portal-status">{statuses[row.status]}</span></header>
+        {filteredRequests.length === 0 && <p className="panel">No hay solicitudes para este filtro.</p>}
+        <div className="portal-requests">{filteredRequests.map((row) =>
+          <article className="panel" key={row.id}>
+            <header className="dashboard-section-head"><h2>{row.service_name}</h2><span className="work-status" data-status={row.status}>{statuses[row.status]}</span></header>
             <p className="portal-meta">#{row.id} · {row.client_name} · {date(row.created_at)} · Prioridad {priorities[row.priority].toLowerCase()}</p>
             <p>{row.description}</p><p className="portal-meta">Responsable: {row.employee_name || 'Sin asignar'}</p>
             {data.role !== 'client' && <form className="portal-fields" key={row.status + ':' + row.employee_id} onSubmit={(event) => submit(event, (values) =>
@@ -185,7 +363,7 @@ export default function ServicePortal() {
               <label>Estado<select name="status" defaultValue={row.status}><Options labels={statuses} /></select></label>
               {admin && <label>Responsable<select name="employee_id" defaultValue={row.employee_id ?? ''}><option value="">Sin asignar</option>
                 {employees.filter((entry) => entry.available || entry.id === row.employee_id).map((entry) => <option key={entry.id} value={entry.id}>{entry.name}</option>)}</select></label>}
-              <button className="portal-primary" disabled={busy}>Guardar cambios</button>
+              <button className="primary" disabled={busy}>Guardar cambios</button>
             </form>}
             <button type="button" disabled={busy} onClick={() => void run(async () => {
               if (history?.id === row.id) { setHistory(undefined); return }
@@ -197,7 +375,7 @@ export default function ServicePortal() {
           </article>)}</div>
       </>}
       {admin && (page === 'Clientes' || page === 'Empleados' || page === 'Servicios') && <>
-        <form className="portal-card portal-fields" key={page + ':' + editing} onSubmit={(event) => submit(event, (values) => {
+        <form className="panel portal-fields" key={page + ':' + editing + ':' + formRevision} onSubmit={(event) => submit(event, (values) => {
           const active = values.active === 'on'
           if (client?.active && !active && !window.confirm('¿Desactivar este cliente?')) return Promise.resolve()
           return save(`directory/${directory[page]}/`, { ...values, id: editing, active, available: values.available === 'on',
@@ -210,18 +388,18 @@ export default function ServicePortal() {
             <Field label="Identificación" name="document" value={client?.document ?? ''} max={11} required={false} />
             <Field label="Teléfono" name="phone" value={client?.phone} max={32} required={false} />
             <Field label="Dirección" name="address" value={client?.address} max={250} required={false} />
-            {client && <label className="portal-check"><input name="active" type="checkbox" defaultChecked={client.active} /> Cliente activo</label>}
+            {client && <label className="portal-check"><input className="check-input" name="active" type="checkbox" defaultChecked={client.active} /> Cliente activo</label>}
           </>}
           {page === 'Empleados' && <>
             <Field label="Especialidad" name="specialty" value={employee?.specialty} />
             {!employee && <Field label="Contraseña inicial" name="new-password" type="password" max={128} />}
-            <label className="portal-check"><input name="available" type="checkbox" defaultChecked={employee?.available ?? true} /> Disponible para asignaciones</label>
+            <label className="portal-check"><input className="check-input" name="available" type="checkbox" defaultChecked={employee?.available ?? true} /> Disponible para asignaciones</label>
           </>}
           {page === 'Servicios' && <>
             <label>Precio (RD$)<input name="price" type="number" min="0" max="9999999999.99" step="0.01" defaultValue={service?.price} required /></label>
             <label className="portal-wide">Descripción<textarea name="description" defaultValue={service?.description} maxLength={2000} /></label>
           </>}
-          <button className="portal-primary" disabled={busy}>Guardar</button>
+          <button className="primary" disabled={busy}>Guardar</button>
           {editing && <button type="button" onClick={() => setEditing(undefined)}>Cancelar edición</button>}
         </form>
         {page === 'Clientes' && <>
@@ -244,8 +422,8 @@ export default function ServicePortal() {
       {report && page === 'Reportes' && <>
         <dl className="portal-kpis">{[['Clientes registrados', report.clients], ['Total de solicitudes', report.total],
           ['Pendientes', report.statuses.pending ?? 0], ['Finalizadas', report.statuses.done ?? 0]].map(([label, amount]) =>
-          <div className="portal-card" key={label}><dt>{label}</dt><dd>{amount}</dd></div>)}</dl>
-        <section className="portal-card"><h2>Solicitudes por estado</h2>
+          <div className="panel" key={label}><dt>{label}</dt><dd>{amount}</dd></div>)}</dl>
+        <section className="panel"><h2>Solicitudes por estado</h2>
           {Object.entries(statuses).map(([key, label]) => <label className="portal-chart" key={key}>
             <span>{label} · {report.statuses[key as keyof typeof statuses] ?? 0}</span>
             <meter min={0} max={Math.max(report.total, 1)} value={report.statuses[key as keyof typeof statuses] ?? 0} /></label>)}</section>

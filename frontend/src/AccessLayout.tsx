@@ -4,10 +4,11 @@ import './AccessLayout.css'
 
 export type AccessAppearance = {
   theme: 'light' | 'dark'
+  artworkText?: [string, string]
   onThemeChange: (theme: 'light' | 'dark') => void
 }
 
-export function AccessLayout({ theme, onThemeChange, children }: AccessAppearance & { children: ReactNode }) {
+export function AccessLayout({ theme, artworkText = ['Caja, inventario', 'y compras.'], onThemeChange, children }: AccessAppearance & { children: ReactNode }) {
   return <main className="access-layout" data-theme={theme}>
     <header className="access-header">
       <div className="access-brand"><span className="brand-mark" aria-hidden="true">N</span> NovaERP</div>
@@ -23,7 +24,7 @@ export function AccessLayout({ theme, onThemeChange, children }: AccessAppearanc
     <div className="access-card">
       <div className="access-art">
         <div className="access-emblem" aria-hidden="true"><i /><i /><i /></div>
-        <p>Caja, inventario<br />y compras.</p>
+        <p>{artworkText[0]}<br />{artworkText[1]}</p>
       </div>
       <div className="access-panel">{children}</div>
     </div>
