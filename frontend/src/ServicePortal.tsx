@@ -5,6 +5,7 @@ import { api, message } from './api'
 import { FloatingForm } from './FloatingForm'
 import { MfaSettings } from './MfaSettings'
 import { PasswordRecoveryForm } from './PasswordRecovery'
+import { ServiceDirectory, type DirectoryEntry } from './ServiceDirectory'
 import './App.css'
 import './Register.css'
 import './Operations.css'
@@ -18,7 +19,7 @@ type Session = { csrf: string; mfa_required?: boolean; user: null | { name: stri
 type Client = { id: number; name: string; email: string; phone: string; document: string | null; address: string; active: boolean; user_id: number | null }
 type Employee = { id: number; name: string; email: string; specialty: string; available: boolean; user_id: number }
 type Service = { id: number; name: string; description: string; price: string }
-type RequestRow = { id: number; client_name: string; service_name: string; employee_name: string | null; employee_id: number | null; description: string; priority: keyof typeof priorities; status: keyof typeof statuses; created_at: string }
+type RequestRow = { id: number; client_id: number; client_name: string; service_name: string; employee_name: string | null; employee_id: number | null; description: string; priority: keyof typeof priorities; status: keyof typeof statuses; created_at: string }
 type History = { previous: '' | keyof typeof statuses; current: keyof typeof statuses; actor_name: string; created_at: string }
 type Workspace = { role: 'admin' | 'employee' | 'client'; clients?: Client[]; employees?: Employee[]; services: Service[]; requests: RequestRow[]; report?: {
   clients: number; total: number; statuses: Partial<Record<keyof typeof statuses, number>>;
@@ -37,7 +38,8 @@ type PortalAccount = {
   id: number; name: string; username: string; role: PortalRole | ''; editable: boolean
   client_profile: boolean; employee_profile: boolean
 }
-type PortalForm = { kind: 'request' | 'directory' | 'role'; id?: number }
+type PortalForm = { kind: 'request' | 'directory' | 'role'; id?: number; clientId?: number }
+type RequestScope = { kind: 'client' | 'employee'; id: number; name: string }
 const prefix = 'services-portal/'
 const themeKey = 'novaerp.register-theme'
 const modules = [
@@ -157,7 +159,7 @@ export default function ServicePortal() {
   const [notice, setNotice] = useState('')
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
-  const [search, setSearch] = useState('')
+  const [requestScope, setRequestScope] = useState<RequestScope>()
   const [statusFilter, setStatusFilter] = useState('')
   const [form, setForm] = useState<PortalForm>()
   const [accounts, setAccounts] = useState<PortalAccount[]>()
@@ -194,9 +196,14 @@ export default function ServicePortal() {
     setRecoveryUrl('')
     setError('')
     setNotice('')
-    setSearch('')
+    setRequestScope(undefined)
     setStatusFilter('')
     if (changed) requestAnimationFrame(() => heading.current?.focus())
+  }
+
+  function viewDirectoryRequests(kind: RequestScope['kind'], entry: DirectoryEntry) {
+    navigate('Solicitudes')
+    setRequestScope({ kind, id: entry.id, name: entry.name })
   }
 
   async function signOut() {
@@ -345,7 +352,11 @@ export default function ServicePortal() {
   const initials = user.name.trim().split(/\s+/).slice(0, 2).map((part) => part.charAt(0)).join('').toUpperCase()
   const requests = data?.requests ?? []
   const editingRequest = form?.kind === 'request' ? requests.find((row) => row.id === form.id) : undefined
-  const filteredRequests = requests.filter((row) => !statusFilter || row.status === statusFilter)
+  const scopedClient = requestScope?.kind === 'client' ? clients.find((entry) => entry.id === requestScope.id && entry.active) : undefined
+  const filteredRequests = requests.filter((row) =>
+    (!statusFilter || row.status === statusFilter) &&
+    (!requestScope || requestScope.id === (requestScope.kind === 'client' ? row.client_id : row.employee_id)),
+  )
   const statusCounts = Object.entries(statuses).map(([key, label]) => ({
     key, label, total: requests.filter((request) => request.status === key).length,
   }))
@@ -409,7 +420,7 @@ export default function ServicePortal() {
         <h1 ref={heading} tabIndex={-1}>{page}</h1>
         {data && page === 'Solicitudes' && data.role !== 'employee' &&
           <button type="button" className="primary portal-action" aria-haspopup="dialog" disabled={busy}
-            onClick={() => openForm({ kind: 'request' })}><Plus size={17} aria-hidden="true" />Nueva solicitud</button>}
+            onClick={() => openForm({ kind: 'request', clientId: scopedClient?.id })}><Plus size={17} aria-hidden="true" />Nueva solicitud</button>}
         {admin && directory &&
           <button type="button" className="primary portal-action" aria-haspopup="dialog" disabled={busy}
             onClick={() => openForm({ kind: 'directory' })}><Plus size={17} aria-hidden="true" />{directory.create}</button>}
@@ -455,6 +466,11 @@ export default function ServicePortal() {
         </div>
       </div>}
       {data && page === 'Solicitudes' && <>
+        {requestScope && <div className="directory-request-scope">
+          <span>{requestScope.kind === 'client' ? 'Cliente' : 'Empleado'} · <strong>{requestScope.name}</strong></span>
+          <button type="button" onClick={() => setRequestScope(undefined)}>Ver todas las solicitudes</button>
+          <button type="button" onClick={() => navigate(requestScope.kind === 'client' ? 'Clientes' : 'Empleados')}>Volver al directorio</button>
+        </div>}
         <label className="portal-filter">Estado<select value={statusFilter} onChange={(event) => setStatusFilter(event.target.value)}>
           <option value="">Todos</option><Options labels={statuses} /></select></label>
         {filteredRequests.length === 0 && <p className="panel">No hay solicitudes para este filtro.</p>}
@@ -477,19 +493,25 @@ export default function ServicePortal() {
           </article>)}</div>
       </>}
       {admin && (page === 'Clientes' || page === 'Empleados' || page === 'Servicios') && <>
-        {page === 'Clientes' && <>
-          <label className="portal-filter">Buscar clientes<input type="search" placeholder="Nombre, identificación o teléfono" value={search} onChange={(event) => setSearch(event.target.value)} /></label>
-          {list('Directorio de clientes', ['Nombre', 'Identificación', 'Teléfono', 'Estado', 'Acciones'], clients
-            .filter((entry) => [entry.name, entry.document, entry.phone].some((value) => value?.toLowerCase().includes(search.trim().toLowerCase())))
-            .map((entry) => <tr key={entry.id}><td>{entry.name}</td><td>{entry.document || '—'}</td><td>{entry.phone || '—'}</td><td>{entry.active ? 'Activo' : 'Inactivo'}</td>
-              <td><button type="button" aria-haspopup="dialog" disabled={busy} onClick={() => openForm({ kind: 'directory', id: entry.id })}>Editar</button>{entry.user_id !== null &&
-                <button type="button" disabled={busy} onClick={() => void run(() => issueRecovery(entry.user_id!))}>Recuperación</button>}</td></tr>))}
-        </>}
-        {page === 'Empleados' && list('Directorio de empleados', ['Nombre', 'Especialidad', 'Disponibilidad', 'Asignaciones', 'Acciones'],
-          employees.map((entry) => <tr key={entry.id}><td>{entry.name}</td><td>{entry.specialty}</td><td>{entry.available ? 'Disponible' : 'No disponible'}</td>
-            <td>{data.requests.filter((row) => row.employee_id === entry.id).map((row) => `#${row.id} ${row.service_name}`).join(', ') || '—'}</td>
-            <td><button type="button" aria-haspopup="dialog" disabled={busy} onClick={() => openForm({ kind: 'directory', id: entry.id })}>Editar</button>
-              <button type="button" disabled={busy} onClick={() => void run(() => issueRecovery(entry.user_id))}>Recuperación</button></td></tr>))}
+        {page === 'Clientes' && <ServiceDirectory kind="client" busy={busy}
+          entries={clients.map((entry) => ({
+            id: entry.id, name: entry.name, email: entry.email, active: entry.active, userId: entry.user_id,
+            detail: entry.phone, extra: entry.document ?? undefined,
+          }))}
+          requests={requests.map((row) => ({ owner: row.client_id, completed: row.status === 'done' }))}
+          onEdit={(id) => openForm({ kind: 'directory', id })}
+          onRecovery={(id) => void run(() => issueRecovery(id))}
+          onRequests={(entry) => viewDirectoryRequests('client', entry)}
+          onCreateRequest={(entry) => openForm({ kind: 'request', clientId: entry.id })} />}
+        {page === 'Empleados' && <ServiceDirectory kind="employee" busy={busy}
+          entries={employees.map((entry) => ({
+            id: entry.id, name: entry.name, email: entry.email, active: entry.available, userId: entry.user_id,
+            detail: entry.specialty,
+          }))}
+          requests={requests.map((row) => ({ owner: row.employee_id, completed: row.status === 'done' }))}
+          onEdit={(id) => openForm({ kind: 'directory', id })}
+          onRecovery={(id) => void run(() => issueRecovery(id))}
+          onRequests={(entry) => viewDirectoryRequests('employee', entry)} />}
         {page === 'Servicios' && list('Catálogo de servicios', ['Servicio', 'Descripción', 'Precio', 'Acciones'],
           data.services.map((entry) => <tr key={entry.id}><td>{entry.name}</td><td>{entry.description || '—'}</td><td>{currency.format(Number(entry.price))}</td>
             <td><button type="button" aria-haspopup="dialog" disabled={busy} onClick={() => openForm({ kind: 'directory', id: entry.id })}>Editar</button></td></tr>))}
@@ -574,7 +596,7 @@ export default function ServicePortal() {
                 <option key={entry.id} value={entry.id}>{entry.name}</option>)}
             </select></label>}
           </> : <>
-            {admin && <label>Cliente<select name="client_id" required defaultValue="">
+            {admin && <label>Cliente<select name="client_id" required defaultValue={form.clientId ?? ''}>
               <option value="" disabled>Selecciona un cliente</option>
               {clients.filter((entry) => entry.active).map((entry) => <option value={entry.id} key={entry.id}>{entry.name}</option>)}
             </select></label>}
